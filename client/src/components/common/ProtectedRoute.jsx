@@ -21,6 +21,15 @@ export function RiderRoute({ children }) {
   return children
 }
 
+// Pickup Manager only — must be logged in as pickup manager (or admin)
+export function PickupManagerRoute({ children }) {
+  const { isLoggedIn, user, loading } = useAuthStore()
+  if (loading) return <PageLoader label="Checking your account…" minHeight="100vh" />
+  if (!isLoggedIn) return <Navigate to="/login" replace />
+  if (!['PICKUP_MANAGER', 'ADMIN'].includes(user?.role)) return <Navigate to="/" replace />
+  return children
+}
+
 // Admin only — must be logged in as admin
 export function AdminRoute({ children }) {
   const { isLoggedIn, user, loading } = useAuthStore()

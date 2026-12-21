@@ -10,7 +10,31 @@ const {
 
 const UNITS_INCLUDE = { where: { isActive: true }, orderBy: { sortOrder: 'asc' } }
 const VENDOR_PUBLIC = {
-  select: { id: true, storeName: true, hall: true, rating: true, verified: true, deliveryFee: true },
+  select: {
+    id: true, storeName: true, hall: true, rating: true, verified: true,
+    deliveryFee: true, latitude: true, longitude: true,
+  },
+}
+
+// Compute the effective displayed price of a product (live deal price if active, else first in-stock unit or product.price)
+function effectivePriceOf(product) {
+  const units = Array.isArray(product.units) ? product.units : []
+  if (units.length === 0) return Number(product.price) || 0
+  const deal = units.find(u => u.onDeal && u.stock > 0)
+  if (deal) return deal.price
+  const inStock = units.find(u => u.stock > 0) || units[0]
+  return inStock.price
+}
+
+// Check if a product has at least one option (or base price) within [minP, maxP]
+function matchesPriceRange(product, minP, maxP) {
+  const units = Array.isArray(product.units) && product.units.length > 0 ? product.units : null
+  const prices = units ? units.map(u => u.price) : [Number(product.price) || 0]
+  return prices.some(p => {
+    if (minP !== null && p < minP) return false
+    if (maxP !== null && p > maxP) return false
+    return true
+  })
 }
 
 // A unit that is on a live deal right now (the final price check happens in code)
@@ -24,50 +48,122 @@ function liveDealWhere(now = new Date()) {
 }
 
 // GET /api/products
-// Public — browse all active products with optional filters
+// Public — browse all active products with category, hall, search, price range & sort
 router.get('/', asyncHandler(async (req, res) => {
-  const { category, hall, search, vendorId, flashDeal, priceMin, priceMax, minPrice, maxPrice, page = 1, limit = 20 } = req.query
-  const skip = (Number(page) - 1) * Number(limit)
+  const {
+    category, hall, search, vendorId, flashDeal,
+    priceMin, priceMax, minPrice, maxPrice,
+    sort = 'newest', page = 1, limit = 20,
+  } = req.query
 
-  const minP = priceMin !== undefined ? priceMin : minPrice
-  const maxP = priceMax !== undefined ? priceMax : maxPrice
+  const rawMin = priceMin !== undefined ? priceMin : minPrice
+  const rawMax = priceMax !== undefined ? priceMax : maxPrice
+  const minP = rawMin !== undefined && rawMin !== '' && !isNaN(Number(rawMin)) ? Number(rawMin) : null
+  const maxP = rawMax !== undefined && rawMax !== '' && !isNaN(Number(rawMax)) ? Number(rawMax) : null
+
+  const categories = category
+    ? String(category).split(',').map(s => s.trim()).filter(Boolean)
+    : []
+  const halls = hall
+    ? String(hall).split(',').map(s => s.trim()).filter(Boolean)
+    : []
 
   const where = {
     isActive: true,
-    ...(category && { category }),
+    ...(categories.length === 1 && { category: categories[0] }),
+    ...(categories.length > 1 && { category: { in: categories } }),
     ...(vendorId && { vendorId }),
-    // "flashDeal=true" now means: has a live special deal
     ...(flashDeal === 'true' && { units: { some: liveDealWhere() } }),
-    ...(hall && { availableHalls: { has: hall } }),
+    ...(halls.length === 1 && { availableHalls: { has: halls[0] } }),
+    ...(halls.length > 1 && { availableHalls: { hasSome: halls } }),
     ...(search && {
-      name: { contains: search, mode: 'insensitive' },
+      OR: [
+        { name: { contains: String(search), mode: 'insensitive' } },
+        { description: { contains: String(search), mode: 'insensitive' } },
+        { category: { contains: String(search), mode: 'insensitive' } },
+      ],
     }),
   }
 
-  if (minP !== undefined && minP !== '' && !isNaN(Number(minP))) {
-    where.price = { ...(where.price || {}), gte: Number(minP) }
-  }
-  if (maxP !== undefined && maxP !== '' && !isNaN(Number(maxP))) {
-    where.price = { ...(where.price || {}), lte: Number(maxP) }
+  const pageNum = Math.max(1, Number(page) || 1)
+  const perPage = Math.min(100, Math.max(1, Number(limit) || 20))
+  const needsInMemoryPrice = minP !== null || maxP !== null || sort === 'price_asc' || sort === 'price_desc'
+
+  if (!needsInMemoryPrice) {
+    const skip = (pageNum - 1) * perPage
+    const [products, total] = await Promise.all([
+      prisma.product.findMany({
+        where,
+        include: { vendor: VENDOR_PUBLIC, units: UNITS_INCLUDE },
+        skip,
+        take: perPage,
+        orderBy: { createdAt: 'desc' },
+      }),
+      prisma.product.count({ where }),
+    ])
+
+    return res.json({
+      products: products.map(p => withDealsOnProduct(p)),
+      total,
+      page: pageNum,
+      pages: Math.max(1, Math.ceil(total / perPage)),
+    })
   }
 
-  const [products, total] = await Promise.all([
-    prisma.product.findMany({
-      where,
-      include: { vendor: VENDOR_PUBLIC, units: UNITS_INCLUDE },
-      skip,
-      take: Number(limit),
-      orderBy: { createdAt: 'desc' },
-    }),
-    prisma.product.count({ where }),
-  ])
+  // Price filtering or price sorting evaluates live deal prices + unit prices accurately
+  const candidates = await prisma.product.findMany({
+    where,
+    include: { vendor: VENDOR_PUBLIC, units: UNITS_INCLUDE },
+    orderBy: { createdAt: 'desc' },
+    take: 500,
+  })
+
+  let list = candidates.map(p => withDealsOnProduct(p))
+
+  if (minP !== null || maxP !== null) {
+    list = list.filter(p => matchesPriceRange(p, minP, maxP))
+  }
+
+  if (sort === 'price_asc') {
+    list.sort((a, b) => effectivePriceOf(a) - effectivePriceOf(b))
+  } else if (sort === 'price_desc') {
+    list.sort((a, b) => effectivePriceOf(b) - effectivePriceOf(a))
+  }
+
+  const total = list.length
+  const start = (pageNum - 1) * perPage
 
   res.json({
-    products: products.map(p => withDealsOnProduct(p)),
+    products: list.slice(start, start + perPage),
     total,
-    page: Number(page),
-    pages: Math.ceil(total / Number(limit)),
+    page: pageNum,
+    pages: Math.max(1, Math.ceil(total / perPage)),
   })
+}))
+
+// GET /api/products/by-category
+// Public — Chowdeck-style grouped home page shelves (all active products grouped by category)
+router.get('/by-category', asyncHandler(async (req, res) => {
+  const perCategory = Math.min(20, Math.max(4, Number(req.query.perCategory) || 10))
+  const products = await prisma.product.findMany({
+    where: { isActive: true },
+    include: { vendor: VENDOR_PUBLIC, units: UNITS_INCLUDE },
+    orderBy: { createdAt: 'desc' },
+    take: 300,
+  })
+
+  const map = new Map()
+  for (const raw of products) {
+    const p = withDealsOnProduct(raw)
+    const cat = p.category || 'Other'
+    if (!map.has(cat)) map.set(cat, { category: cat, count: 0, products: [] })
+    const entry = map.get(cat)
+    entry.count += 1
+    if (entry.products.length < perCategory) entry.products.push(p)
+  }
+
+  const sections = [...map.values()].sort((a, b) => b.count - a.count)
+  res.json({ sections, totalProducts: products.length })
 }))
 
 // GET /api/products/mine — vendor's own products (real prices, deals not applied)
@@ -84,11 +180,16 @@ router.get('/mine', authenticate, requireRole('VENDOR'), asyncHandler(async (req
   res.json({ products, total: products.length })
 }))
 
-// GET /api/products/deals?category=&search=&sort=ending|discount|price&page=&limit=
+// GET /api/products/deals?category=&search=&sort=ending|discount|price|price_asc|price_desc&priceMin=&priceMax=&page=&limit=
 // Public — everything with a live special deal. Must stay above '/:id'.
 router.get('/deals', asyncHandler(async (req, res) => {
-  const { category, search, sort = 'ending', page = 1, limit = 20 } = req.query
+  const { category, search, sort = 'ending', priceMin, priceMax, minPrice, maxPrice, page = 1, limit = 20 } = req.query
   const now = new Date()
+
+  const rawMin = priceMin !== undefined ? priceMin : minPrice
+  const rawMax = priceMax !== undefined ? priceMax : maxPrice
+  const minP = rawMin !== undefined && rawMin !== '' && !isNaN(Number(rawMin)) ? Number(rawMin) : null
+  const maxP = rawMax !== undefined && rawMax !== '' && !isNaN(Number(rawMax)) ? Number(rawMax) : null
 
   const candidates = await prisma.product.findMany({
     where: {
@@ -114,6 +215,10 @@ router.get('/deals', asyncHandler(async (req, res) => {
 
   let deals = category ? all.filter(p => p.category === category) : all
 
+  if (minP !== null || maxP !== null) {
+    deals = deals.filter(p => matchesPriceRange(p, minP, maxP))
+  }
+
   // Biggest saving on any option, and the cheapest deal price
   const discountOf = (p) => Math.max(0, ...p.units
     .filter(u => u.onDeal)
@@ -123,7 +228,8 @@ router.get('/deals', asyncHandler(async (req, res) => {
 
   deals = deals.sort((a, b) => {
     if (sort === 'discount') return discountOf(b) - discountOf(a)
-    if (sort === 'price') return cheapestOf(a) - cheapestOf(b)
+    if (sort === 'price' || sort === 'price_asc') return cheapestOf(a) - cheapestOf(b)
+    if (sort === 'price_desc') return cheapestOf(b) - cheapestOf(a)
     return endOf(a) - endOf(b) // ending soonest first, deals with no end last
   })
 
@@ -188,13 +294,25 @@ router.get('/offers', asyncHandler(async (req, res) => {
   }
 
   const offers = products
-    .filter(p => p.units.length > 0)
     .map(p => {
       const v = p.vendor
       const missing = v.latitude == null || v.longitude == null
       const place = missing ? placeByName.get((v.hall || '').toLowerCase()) : null
+      const withDeals = withDealsOnProduct(p)
+      // Fallback unit representation for legacy/seeded products without ProductUnit rows
+      const normalizedUnits = withDeals.units.length > 0
+        ? withDeals.units
+        : [{
+            id: null,
+            label: String(p.unit || 'Piece').replace(/^per\s+/i, '').trim() || 'Piece',
+            price: p.price,
+            comparePrice: p.comparePrice ?? null,
+            stock: p.stock ?? 0,
+            onDeal: false,
+          }]
       return {
-        ...withDealsOnProduct(p),
+        ...withDeals,
+        units: normalizedUnits,
         orderCount: orderCounts.get(p.id) || 0,
         vendor: {
           ...v,

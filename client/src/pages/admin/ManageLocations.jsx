@@ -4,6 +4,7 @@ import { ArrowLeft, Crosshair, Pencil, Eye, EyeOff, Trash2, MapPin } from 'lucid
 import api from '../../lib/axios'
 import { toast } from '../../store/toastStore'
 import { Spinner, PageLoader } from '../../components/common/GlobalLoader'
+import { getVerifiedCurrentLocation } from '../../lib/geo'
 
 const TYPES = ['HALL', 'HOSTEL', 'FACULTY', 'GATE', 'LANDMARK', 'OFF_CAMPUS', 'OTHER']
 const EMPTY = { name: '', area: 'OAU Campus', type: 'HALL', latitude: '', longitude: '' }
@@ -50,25 +51,22 @@ export default function ManageLocations() {
     setForm(EMPTY)
   }
 
-  function useMyLocation() {
-    if (!navigator.geolocation) return toast.error('Your browser does not support location sharing.')
+  async function useMyLocation() {
     setGpsLoading(true)
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setForm(p => ({
-          ...p,
-          latitude: pos.coords.latitude.toFixed(6),
-          longitude: pos.coords.longitude.toFixed(6),
-        }))
-        setGpsLoading(false)
-        toast.info('Coordinates filled in from your current position.')
-      },
-      () => {
-        setGpsLoading(false)
-        toast.error('Could not get your location. Enter the coordinates by hand.')
-      },
-      { enableHighAccuracy: true, timeout: 10000 }
-    )
+    try {
+      const res = await getVerifiedCurrentLocation(locations)
+      setForm(p => ({
+        ...p,
+        name: p.name || res.name,
+        latitude: res.latitude.toFixed(6),
+        longitude: res.longitude.toFixed(6),
+      }))
+      toast.success(`Coordinates verified (±${res.accuracy}m).`)
+    } catch (err) {
+      toast.error(err.message || 'Could not get your location. Enter coordinates manually.')
+    } finally {
+      setGpsLoading(false)
+    }
   }
 
   async function save(e) {

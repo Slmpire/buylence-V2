@@ -1,10 +1,13 @@
 import { useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { MapPin, Zap, Plus, Check } from 'lucide-react'
 import useCartStore from '../../store/cartStore'
+import useAuthStore from '../../store/authStore'
 import { useIsMobile } from '../../hooks/useWindowSize'
+import { getShownUnit, getUnitLabel } from '../../lib/pricing'
 import ProductExplorer from './ProductExplorer'
 import DealCountdown from './DealCountdown'
 
-// Inline picture so a missing photo can never fail to load
 const FALLBACK_IMG =
   'data:image/svg+xml;utf8,' +
   encodeURIComponent(
@@ -16,41 +19,35 @@ const FALLBACK_IMG =
   )
 
 export default function ProductCard({ product, onSelectProduct }) {
+  const navigate = useNavigate()
   const addItem = useCartStore(s => s.addItem)
+  const setBuyNowItem = useCartStore(s => s.setBuyNowItem)
+  const isLoggedIn = useAuthStore(s => s.isLoggedIn)
   const isMobile = useIsMobile()
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [added, setAdded] = useState(false)
 
   if (!product) return null
 
-  // Ways to buy (Sachet / Pack / Carton ...). Demo products have none.
   const units = Array.isArray(product.units) && product.units.length > 0 ? product.units : null
-  const defaultUnit = units ? (units.find(u => u.stock > 0) || units[0]) : null
-
-  // An option on a live deal wins the card, so shoppers see the saving straight away
-  const dealUnit = units
-    ? units
-        .filter(u => u.onDeal && u.stock > 0 && u.comparePrice)
-        .sort((a, b) => (1 - b.price / b.comparePrice) - (1 - a.price / a.comparePrice))[0] || null
-    : null
-  const shownUnit = dealUnit || defaultUnit
+  const shownUnit = getShownUnit(product)
+  const dealUnit = shownUnit?.onDeal ? shownUnit : null
 
   const price = shownUnit ? shownUnit.price : product.price
   const comparePrice = shownUnit ? shownUnit.comparePrice : product.comparePrice
+  const unitName = getUnitLabel(product, shownUnit)
 
   const soldOut = units
     ? units.every(u => u.stock <= 0)
     : typeof product.stock === 'number' && product.stock <= 0
 
-  // Support both mock (product.img) and real DB (product.images array)
   const image = product.img || product.images?.[0] || FALLBACK_IMG
 
-  // Line above the name: how it is sold
   const tag = units
     ? (units.length === 1
-        ? `Per ${units[0].label.toLowerCase()}`
-        : units.slice(0, 3).map(u => u.label).join(' · ') + (units.length > 3 ? ' …' : ''))
-    : (product.tag || product.unit || product.vendor?.storeName || 'CAMPUS VENDOR')
+        ? `Sold per ${units[0].label.toLowerCase()}`
+        : units.slice(0, 2).map(u => u.label).join(' · ') + (units.length > 2 ? ` +${units.length - 2}` : ''))
+    : (product.unit || product.tag || `Per ${unitName.toLowerCase()}`)
 
   const percentOff = comparePrice && comparePrice > price
     ? Math.round((1 - price / comparePrice) * 100)
@@ -64,13 +61,12 @@ export default function ProductCard({ product, onSelectProduct }) {
         ? `${percentOff}% OFF`
         : null
 
-  // Where this can be delivered
   const places = Array.isArray(product.availableHalls) ? product.availableHalls : []
-  const locationLabel = places.length === 0
-    ? '📍 All areas'
+  const locationText = places.length === 0
+    ? 'All campus areas'
     : places.length === 1
-      ? `📍 ${places[0]}`
-      : `📍 ${places.length} places`
+      ? places[0]
+      : `${places.length} areas`
 
   function handleCardClick() {
     if (onSelectProduct) onSelectProduct(product)
@@ -80,16 +76,28 @@ export default function ProductCard({ product, onSelectProduct }) {
   function handleQuickAdd(e) {
     e.stopPropagation()
     if (soldOut) return
-
-    // Several options: the buyer has to choose one first
     if (units && units.length > 1) {
       handleCardClick()
       return
     }
-
     addItem(product, 1, shownUnit)
     setAdded(true)
     setTimeout(() => setAdded(false), 1200)
+  }
+
+  function handleBuyNow(e) {
+    e.stopPropagation()
+    if (soldOut) return
+    if (units && units.length > 1) {
+      handleCardClick()
+      return
+    }
+    setBuyNowItem(product, 1, shownUnit)
+    if (!isLoggedIn) {
+      navigate('/login?redirect=' + encodeURIComponent('/checkout?mode=buynow'))
+      return
+    }
+    navigate('/checkout?mode=buynow')
   }
 
   return (
@@ -98,18 +106,18 @@ export default function ProductCard({ product, onSelectProduct }) {
         onClick={handleCardClick}
         style={{
           backgroundColor: 'white',
-          borderRadius: 'var(--radius-lg, 12px)',
+          borderRadius: 'var(--radius-lg, 14px)',
           overflow: 'hidden',
           cursor: 'pointer',
-          transition: 'transform 0.15s, box-shadow 0.15s',
-          border: `1px solid ${dealUnit ? '#FDBA74' : 'rgba(0,0,0,0.06)'}`,
+          transition: 'transform 0.16s ease, box-shadow 0.16s ease',
+          border: `1px solid ${dealUnit ? '#FDBA74' : 'rgba(0,0,0,0.07)'}`,
           display: 'flex',
           flexDirection: 'column',
           height: '100%',
         }}
         onMouseEnter={e => {
           e.currentTarget.style.transform = 'translateY(-3px)'
-          e.currentTarget.style.boxShadow = '0 8px 24px rgba(0,0,0,0.08)'
+          e.currentTarget.style.boxShadow = '0 10px 26px rgba(0,0,0,0.08)'
         }}
         onMouseLeave={e => {
           e.currentTarget.style.transform = 'translateY(0)'
@@ -117,17 +125,16 @@ export default function ProductCard({ product, onSelectProduct }) {
         }}
       >
         {/* Image */}
-        <div style={{ position: 'relative', overflow: 'hidden' }}>
+        <div style={{ position: 'relative', overflow: 'hidden', backgroundColor: '#F0EDE8' }}>
           <img
             src={image}
             alt={product.name}
             referrerPolicy="no-referrer"
             style={{
               width: '100%',
-              height: isMobile ? 140 : 190,
+              height: isMobile ? 136 : 182,
               objectFit: 'cover',
               display: 'block',
-              backgroundColor: '#F0EDE8',
               opacity: soldOut ? 0.55 : 1,
             }}
             onError={e => {
@@ -140,7 +147,7 @@ export default function ProductCard({ product, onSelectProduct }) {
             <span style={{
               position: 'absolute', top: 8, left: 8,
               backgroundColor: '#DC2626', color: 'white',
-              fontSize: isMobile ? 10 : 11, fontWeight: 800,
+              fontSize: isMobile ? 9 : 10, fontWeight: 800,
               letterSpacing: '0.06em', padding: '3px 8px', borderRadius: 20,
             }}>
               SOLD OUT
@@ -148,9 +155,9 @@ export default function ProductCard({ product, onSelectProduct }) {
           ) : badge && (
             <span style={{
               position: 'absolute', top: 8, left: 8,
-              backgroundColor: dealUnit ? '#C2410C' : 'rgba(0,0,0,0.72)',
+              backgroundColor: dealUnit ? '#C2410C' : 'rgba(26,26,26,0.82)',
               color: 'white',
-              fontSize: isMobile ? 10 : 11,
+              fontSize: isMobile ? 9 : 10,
               fontWeight: 800, letterSpacing: '0.04em',
               padding: '3px 8px',
               borderRadius: 20,
@@ -159,12 +166,11 @@ export default function ProductCard({ product, onSelectProduct }) {
             </span>
           )}
 
-          {/* Sale tag for a normal "was" price (deals already have the badge) */}
           {!soldOut && !dealUnit && comparePrice && comparePrice > price && (
             <span style={{
               position: 'absolute', top: 8, right: 8,
-              backgroundColor: '#BE864B', color: 'white',
-              fontSize: isMobile ? 10 : 11, fontWeight: 800, letterSpacing: '0.06em',
+              backgroundColor: '#BE6B1A', color: 'white',
+              fontSize: isMobile ? 9 : 10, fontWeight: 800, letterSpacing: '0.06em',
               padding: '3px 7px', borderRadius: 4,
             }}>
               SALE
@@ -172,127 +178,177 @@ export default function ProductCard({ product, onSelectProduct }) {
           )}
         </div>
 
-        {/* Info */}
+        {/* Body */}
         <div style={{
-          padding: isMobile ? '12px 12px 14px' : '14px 16px 18px',
+          padding: isMobile ? '10px 10px 12px' : '12px 14px 14px',
           display: 'flex',
           flexDirection: 'column',
           flex: 1,
-          justifyContent: 'space-between',
+          gap: 6,
         }}>
-          <div>
-            <div style={{
-              display: 'flex', alignItems: 'center',
-              justifyContent: 'space-between', gap: 6, marginBottom: 4,
-            }}>
-              <p style={{
-                fontSize: isMobile ? 10 : 11,
-                color: 'var(--gray-muted, #9C9488)',
-                letterSpacing: '0.07em',
-                fontWeight: 600,
-                whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
-                margin: 0,
-              }}>
-                {tag.toUpperCase()}
-              </p>
-              <span style={{
-                fontSize: isMobile ? 10 : 11,
-                color: '#BE864B',
-                fontWeight: 700,
-                backgroundColor: '#FAF4EB',
-                padding: '2px 6px',
-                borderRadius: 4,
-                whiteSpace: 'nowrap',
-              }}>
-                {locationLabel}
-              </span>
-            </div>
-            <p style={{
-              fontSize: isMobile ? 13 : 14,
-              fontWeight: 800, letterSpacing: '-0.2px',
-              marginBottom: isMobile ? 8 : 12,
-              lineHeight: 1.3,
-              display: '-webkit-box',
-              WebkitLineClamp: 2,
-              WebkitBoxOrient: 'vertical',
-              overflow: 'hidden',
-              color: '#1D1D1D',
-            }}>
-              {product.name.toUpperCase()}
-            </p>
-          </div>
-
+          {/* Top metadata row: unit tag + clean MapPin location badge */}
           <div style={{
             display: 'flex', alignItems: 'center',
-            justifyContent: 'space-between',
-            marginTop: 'auto',
+            justifyContent: 'space-between', gap: 6,
           }}>
-            <div>
+            <p style={{
+              fontSize: isMobile ? 9.5 : 10.5,
+              color: '#8C8479',
+              letterSpacing: '0.05em',
+              fontWeight: 700,
+              whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+              margin: 0,
+            }}>
+              {tag.toUpperCase()}
+            </p>
+            <span style={{
+              display: 'inline-flex', alignItems: 'center', gap: 3,
+              fontSize: isMobile ? 9.5 : 10.5,
+              color: '#9A5B1A',
+              fontWeight: 700,
+              backgroundColor: '#FAF4EB',
+              padding: '2px 6px',
+              borderRadius: 5,
+              whiteSpace: 'nowrap',
+              flexShrink: 0,
+            }}>
+              <MapPin size={10} strokeWidth={2.4} />
+              {locationText}
+            </span>
+          </div>
+
+          {/* Product Name */}
+          <p style={{
+            fontSize: isMobile ? 12.5 : 14,
+            fontWeight: 800, letterSpacing: '-0.2px',
+            margin: 0,
+            lineHeight: 1.3,
+            display: '-webkit-box',
+            WebkitLineClamp: 2,
+            WebkitBoxOrient: 'vertical',
+            overflow: 'hidden',
+            color: '#1D1D1D',
+          }}>
+            {product.name}
+          </p>
+
+          {/* Concise description */}
+          {product.description && !isMobile && (
+            <p style={{
+              fontSize: 11,
+              color: '#8A8177',
+              margin: 0,
+              lineHeight: 1.4,
+              display: '-webkit-box',
+              WebkitLineClamp: 1,
+              WebkitBoxOrient: 'vertical',
+              overflow: 'hidden',
+            }}>
+              {product.description}
+            </p>
+          )}
+
+          {/* Price + explicit unit description */}
+          <div style={{ marginTop: 'auto', paddingTop: 4 }}>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 5, flexWrap: 'wrap' }}>
               <span style={{
-                fontSize: isMobile ? 15 : 18,
-                fontWeight: 900, color: dealUnit ? '#C2410C' : 'var(--amber, #BE864B)',
+                fontSize: isMobile ? 15 : 17,
+                fontWeight: 900,
+                color: dealUnit ? '#C2410C' : '#BE6B1A',
               }}>
-                ₦{price.toLocaleString()}
+                ₦{Number(price || 0).toLocaleString()}
               </span>
-              {shownUnit && (
-                <span style={{ fontSize: 11, color: '#9C9488', marginLeft: 4 }}>
-                  / {shownUnit.label.toLowerCase()}
-                </span>
-              )}
+              <span style={{ fontSize: isMobile ? 10 : 11, color: '#7F766B', fontWeight: 600 }}>
+                / {unitName.toLowerCase()}
+              </span>
               {comparePrice && comparePrice > price && (
                 <span style={{
-                  fontSize: 11, color: '#9C9488',
-                  textDecoration: 'line-through', marginLeft: 5,
+                  fontSize: 10.5, color: '#A39B90',
+                  textDecoration: 'line-through',
                 }}>
-                  ₦{comparePrice.toLocaleString()}
+                  ₦{Number(comparePrice).toLocaleString()}
                 </span>
               )}
-
-              {dealUnit?.dealEndsAt && (
-                <div style={{ marginTop: 4 }}>
-                  <DealCountdown endsAt={dealUnit.dealEndsAt} />
-                </div>
-              )}
-
-              {units && units.length > 1 && (
-                <p style={{ fontSize: 10, color: '#BE864B', fontWeight: 700, margin: '2px 0 0' }}>
-                  {units.length} sizes available
-                </p>
-              )}
             </div>
+
+            {dealUnit?.dealEndsAt && (
+              <div style={{ marginTop: 4 }}>
+                <DealCountdown endsAt={dealUnit.dealEndsAt} />
+              </div>
+            )}
+
+            {units && units.length > 1 && (
+              <p style={{ fontSize: 10, color: '#BE6B1A', fontWeight: 700, margin: '2px 0 0' }}>
+                {units.length} sizes / units available
+              </p>
+            )}
+          </div>
+
+          {/* Action buttons: Buy Now + Add to Cart */}
+          <div style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: isMobile ? 6 : 8,
+            marginTop: 4,
+          }}>
             <button
+              type="button"
+              onClick={handleBuyNow}
+              disabled={soldOut}
+              style={{
+                flex: 1,
+                padding: isMobile ? '8px 8px' : '9px 12px',
+                borderRadius: 9,
+                border: 'none',
+                backgroundColor: soldOut ? '#DCD6CD' : '#BE6B1A',
+                color: 'white',
+                fontWeight: 800,
+                fontSize: isMobile ? 10.5 : 11.5,
+                letterSpacing: '0.03em',
+                cursor: soldOut ? 'not-allowed' : 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 4,
+                fontFamily: 'Inter, sans-serif',
+                transition: 'background-color 0.15s',
+              }}
+              onMouseEnter={e => { if (!soldOut) e.currentTarget.style.backgroundColor = '#9A5412' }}
+              onMouseLeave={e => { if (!soldOut) e.currentTarget.style.backgroundColor = '#BE6B1A' }}
+            >
+              <Zap size={isMobile ? 11 : 12} fill="currentColor" />
+              {soldOut ? 'Sold Out' : 'Buy Now'}
+            </button>
+
+            <button
+              type="button"
               onClick={handleQuickAdd}
               disabled={soldOut}
+              title={added ? 'Added to cart' : 'Add to cart'}
               aria-label={`Add ${product.name} to cart`}
               style={{
                 width: isMobile ? 32 : 36,
                 height: isMobile ? 32 : 36,
-                borderRadius: '50%',
-                backgroundColor: soldOut ? '#DCD6CD' : added ? '#16A34A' : 'var(--charcoal, #1D1D1D)',
+                borderRadius: 9,
+                backgroundColor: soldOut ? '#E5E0D8' : added ? '#16A34A' : '#1D1D1D',
                 color: 'white',
-                border: 'none', cursor: soldOut ? 'not-allowed' : 'pointer',
-                display: 'flex', alignItems: 'center',
+                border: 'none',
+                cursor: soldOut ? 'not-allowed' : 'pointer',
+                display: 'flex',
+                alignItems: 'center',
                 justifyContent: 'center',
-                fontSize: added ? 15 : 18, fontWeight: added ? 800 : 400,
-                transform: added ? 'scale(1.18)' : 'scale(1)',
-                transition: 'all 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275)',
                 flexShrink: 0,
-                boxShadow: added ? '0 4px 12px rgba(22, 163, 74, 0.4)' : 'none',
+                transition: 'all 0.18s ease',
               }}
-              onMouseEnter={e => {
-                if (!added && !soldOut) e.currentTarget.style.backgroundColor = 'var(--amber, #BE864B)'
-              }}
-              onMouseLeave={e => {
-                if (!added && !soldOut) e.currentTarget.style.backgroundColor = 'var(--charcoal, #1D1D1D)'
-              }}
+              onMouseEnter={e => { if (!added && !soldOut) e.currentTarget.style.backgroundColor = '#3A3A3A' }}
+              onMouseLeave={e => { if (!added && !soldOut) e.currentTarget.style.backgroundColor = '#1D1D1D' }}
             >
-              {added ? '✓' : '+'}
+              {added ? <Check size={15} strokeWidth={2.8} /> : <Plus size={16} strokeWidth={2.4} />}
             </button>
           </div>
         </div>
       </div>
 
-      {/* Sellers screen, then product details */}
       {!onSelectProduct && (
         <ProductExplorer
           product={product}

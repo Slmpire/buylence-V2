@@ -116,7 +116,8 @@ function describeCodes(order, role) {
 
   if (
     role === 'buyer' &&
-    ['ASSIGNED_TO_RIDER', 'PICKED_UP'].includes(order.status) &&
+    ['ASSIGNED_TO_RIDER', 'PICKED_UP', 'AT_PICKUP_POINT', 'READY_FOR_PICKUP'].includes(order.status) &&
+    (order.deliveryType === 'BULK' || ['ASSIGNED_TO_RIDER', 'PICKED_UP'].includes(order.status)) &&
     !record.deliveryVerifiedAt
   ) {
     return {

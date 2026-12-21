@@ -1,7 +1,7 @@
 import { Link, useNavigate, useLocation } from 'react-router-dom'
 import {
   Search, ShoppingCart, Bell, User, LogOut, Menu, X,
-  Store, LayoutDashboard, Bike, ShieldCheck,
+  Store, LayoutDashboard, Bike, ShieldCheck, Package,
 } from 'lucide-react'
 import { useState } from 'react'
 import useCartStore from '../../store/cartStore'
@@ -18,6 +18,8 @@ function getPortalLink(user) {
       return { label: 'Vendor Dashboard', to: '/vendor/dashboard', icon: <LayoutDashboard size={14} /> }
     case 'RIDER':
       return { label: 'Rider Portal', to: '/rider/dashboard', icon: <Bike size={14} /> }
+    case 'PICKUP_MANAGER':
+      return { label: 'Pickup Hub Portal', to: '/pickup-manager/dashboard', icon: <Package size={14} /> }
     case 'ADMIN':
       return { label: 'Admin', to: '/admin/dashboard', icon: <ShieldCheck size={14} /> }
     default:
@@ -104,7 +106,9 @@ export default function Navbar() {
         ]
       : user?.role === 'RIDER'
         ? [{ label: 'Rider Portal', to: '/rider/dashboard' }]
-        : user?.role === 'ADMIN'
+        : user?.role === 'PICKUP_MANAGER'
+          ? [{ label: 'Pickup Hub Portal', to: '/pickup-manager/dashboard' }]
+          : user?.role === 'ADMIN'
           ? [{ label: 'Admin Dashboard', to: '/admin/dashboard' }]
           : [{ label: 'Become a Vendor', to: '/vendor-onboarding' }]),
   ]

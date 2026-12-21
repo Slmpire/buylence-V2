@@ -1,13 +1,13 @@
 import { useState, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
-import { ArrowLeft, MapPin, Phone, ShieldCheck, CheckCircle, AlertCircle } from 'lucide-react'
+import { ArrowLeft, MapPin, Phone, ShieldCheck, CheckCircle, AlertCircle, Package, Zap, Clock } from 'lucide-react'
 import Navbar from '../../components/common/Navbar'
 import { useIsMobile } from '../../hooks/useWindowSize'
 import api from '../../lib/axios'
 import PayNowButton from '../../components/orders/PayNowButton'
 import OrderCodeCard from '../../components/orders/OrderCodeCard'
 
-const STATUS_TO_STEP = {
+const INSTANT_STATUS_TO_STEP = {
   PLACED: 0,
   PREPARING: 1,
   READY_FOR_PICKUP: 1,
@@ -17,18 +17,46 @@ const STATUS_TO_STEP = {
   CONFIRMED_BY_BUYER: 3,
 }
 
-const STATUS_STEPS = [
-  { key: 'received', label: 'Order received', desc: 'Your order has been placed and payment secured' },
-  { key: 'confirmed', label: 'Vendor confirmed', desc: 'Vendor has accepted and is preparing your order' },
-  { key: 'out_for_delivery', label: 'Out for delivery', desc: 'Rider is on the way to your gate' },
-  { key: 'delivered', label: 'Delivered', desc: 'Confirm receipt to release escrow payment' },
+const BULK_STATUS_TO_STEP = {
+  PLACED: 0,
+  PREPARING: 1,
+  READY_FOR_PICKUP: 1,
+  PICKED_UP: 1,
+  AT_PICKUP_POINT: 2,
+  DELIVERED_BY_RIDER: 3,
+  CONFIRMED_BY_BUYER: 3,
+}
+
+const INSTANT_STEPS = [
+  { key: 'received', label: 'Order placed', desc: 'Your order has been placed and payment secured in escrow' },
+  { key: 'confirmed', label: 'Vendor preparing', desc: 'Vendor accepted and is packing your order' },
+  { key: 'out_for_delivery', label: 'Instant rider in transit', desc: 'Campus rider is heading directly to your location' },
+  { key: 'delivered', label: 'Delivered & confirmed', desc: 'Confirm receipt after code verification to release escrow' },
+]
+
+const BULK_STEPS = [
+  { key: 'received', label: 'Order placed', desc: 'Your bulk order is scheduled for the selected pickup batch' },
+  { key: 'confirmed', label: 'Vendor packed for shuttle', desc: 'Vendor packed your items for the central pickup shuttle' },
+  { key: 'at_hub', label: 'Ready at Pickup Point', desc: 'Show your 6-digit code to the Pickup Manager to collect' },
+  { key: 'delivered', label: 'Collected & confirmed', desc: 'Pickup Manager verified handover; confirm receipt to release escrow' },
 ]
 
 function paymentLine(order) {
   if (order.status === 'CANCELLED') return 'Order cancelled'
-  const via = order.paymentMethod === 'OPAY' ? 'OPay' : order.paymentMethod === 'PAYSTACK' ? 'Paystack' : null
-  if (!via) return 'Pay on delivery · Escrow pending' // older orders
-  if (order.paymentStatus === 'PENDING') return `Awaiting payment via ${via}`
+  const via = order.paymentMethod === 'OPAY'
+    ? 'OPay'
+    : order.paymentMethod === 'PAYSTACK'
+      ? 'Paystack'
+      : order.paymentMethod === 'BANK_TRANSFER'
+        ? 'Bank Transfer (Escrow)'
+        : null
+  if (!via) return 'Pay on delivery · Escrow pending'
+  if (order.paymentStatus === 'PENDING') {
+    if (order.paymentMethod === 'BANK_TRANSFER' && order.transferSubmittedAt) {
+      return `Transfer submitted (${order.transferNote || 'verifying'}) · Pending Escrow`
+    }
+    return `Awaiting payment via ${via}`
+  }
   if (order.paymentStatus === 'RELEASED') return `Paid via ${via} · Released to vendor`
   if (order.paymentStatus === 'REFUNDED') return `Paid via ${via} · Refunded`
   return `Paid via ${via} · Held in escrow`
@@ -113,8 +141,10 @@ export default function OrderDetail() {
     )
   }
 
-  const activeStep = STATUS_TO_STEP[order.status] ?? 0
-  const vendorConfirmed = ['READY_FOR_PICKUP', 'ASSIGNED_TO_RIDER', 'PICKED_UP', 'DELIVERED_BY_RIDER', 'CONFIRMED_BY_BUYER'].includes(order.status)
+  const isBulk = order.deliveryType === 'BULK'
+  const statusSteps = isBulk ? BULK_STEPS : INSTANT_STEPS
+  const activeStep = (isBulk ? BULK_STATUS_TO_STEP[order.status] : INSTANT_STATUS_TO_STEP[order.status]) ?? 0
+  const vendorConfirmed = ['READY_FOR_PICKUP', 'ASSIGNED_TO_RIDER', 'PICKED_UP', 'AT_PICKUP_POINT', 'DELIVERED_BY_RIDER', 'CONFIRMED_BY_BUYER'].includes(order.status)
   const buyerConfirmed = order.status === 'CONFIRMED_BY_BUYER' || confirmed
   const bothConfirmed = vendorConfirmed && buyerConfirmed
   const date = new Date(order.createdAt).toLocaleDateString('en-NG', {
@@ -125,10 +155,11 @@ export default function OrderDetail() {
   const badge = {
     PLACED: { label: 'PLACED', color: '#6B7280', bg: '#F9FAFB', border: '#E5E7EB' },
     PREPARING: { label: 'PREPARING', color: '#2563EB', bg: '#EFF6FF', border: '#BFDBFE' },
-    READY_FOR_PICKUP: { label: 'READY FOR PICKUP', color: '#C2410C', bg: '#FFF7ED', border: '#FED7AA' },
+    READY_FOR_PICKUP: { label: isBulk ? 'PACKED FOR SHUTTLE' : 'READY FOR PICKUP', color: '#C2410C', bg: '#FFF7ED', border: '#FED7AA' },
     ASSIGNED_TO_RIDER: { label: 'IN TRANSIT', color: '#D97706', bg: '#FFFBEB', border: '#FDE68A' },
     PICKED_UP: { label: 'IN TRANSIT', color: '#D97706', bg: '#FFFBEB', border: '#FDE68A' },
-    DELIVERED_BY_RIDER: { label: 'DELIVERED', color: '#D97706', bg: '#FFFBEB', border: '#FDE68A' },
+    AT_PICKUP_POINT: { label: 'READY AT PICKUP HUB', color: '#16A34A', bg: '#F0FDF4', border: '#BBF7D0' },
+    DELIVERED_BY_RIDER: { label: isBulk ? 'COLLECTED AT HUB' : 'DELIVERED', color: '#D97706', bg: '#FFFBEB', border: '#FDE68A' },
     CONFIRMED_BY_BUYER: { label: 'COMPLETED', color: '#16A34A', bg: '#F0FDF4', border: '#BBF7D0' },
     CANCELLED: { label: 'CANCELLED', color: '#DC2626', bg: '#FEF2F2', border: '#FECACA' },
   }[order.status] || { label: order.status, color: '#6B7280', bg: '#F9FAFB', border: '#E5E7EB' }
@@ -208,7 +239,32 @@ export default function OrderDetail() {
         </div>
 
         <PayNowButton order={order} />
-        <OrderCodeCard orderId={order.id} role="buyer" status={order.status} />
+        {order.paymentMethod === 'BANK_TRANSFER' && order.paymentStatus === 'PENDING' && order.status !== 'CANCELLED' && (
+          <div style={{
+            backgroundColor: '#EFF6FF', border: '1px solid #BFDBFE',
+            borderRadius: 12, padding: '14px 16px', marginBottom: 14,
+            display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10,
+          }}>
+            <div style={{ fontSize: 12, color: '#1E40AF', lineHeight: 1.5 }}>
+              <strong>Free Bank Transfer Escrow:</strong>{' '}
+              {order.transferSubmittedAt
+                ? `Transfer reference ("${order.transferNote}") received — awaiting quick verification.`
+                : 'Complete your bank transfer to start order preparation.'}
+            </div>
+            {!order.transferSubmittedAt && (
+              <button
+                onClick={() => navigate(`/order-confirmation?bankTransfer=1&${order.paymentGroupId ? `groupId=${order.paymentGroupId}` : `orderId=${order.id}`}`)}
+                style={{
+                  padding: '8px 14px', borderRadius: 8, border: 'none',
+                  backgroundColor: '#1D4ED8', color: 'white', fontWeight: 700, fontSize: 12, cursor: 'pointer',
+                }}
+              >
+                View Bank Details
+              </button>
+            )}
+          </div>
+        )}
+        <OrderCodeCard orderId={order.id} role="buyer" status={order.status} deliveryType={order.deliveryType} />
 
         {/* Order Progress */}
         <div style={cardStyle}>
@@ -218,9 +274,9 @@ export default function OrderDetail() {
           }}>
             ORDER PROGRESS
           </h2>
-          {STATUS_STEPS.map((step, i) => {
+          {statusSteps.map((step, i) => {
             const done = i <= activeStep
-            const isLast = i === STATUS_STEPS.length - 1
+            const isLast = i === statusSteps.length - 1
             return (
               <div key={step.key} style={{ display: 'flex', gap: 14 }}>
                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
@@ -290,10 +346,10 @@ export default function OrderDetail() {
               </div>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <p style={{ fontSize: isMobile ? 13 : 14, fontWeight: 700, margin: '0 0 2px' }}>
-                  {item.name}{item.unitLabel ? ` (${item.unitLabel})` : ''}
+                  {item.name}
                 </p>
-                <p style={{ fontSize: 11, color: '#9C9488', margin: 0 }}>
-                  ×{item.quantity}
+                <p style={{ fontSize: 11, color: '#7F766B', margin: 0, fontWeight: 600 }}>
+                  ₦{item.price.toLocaleString()} / {(item.unitLabel || item.product?.unit || 'piece').replace(/^per\s+/i, '').toLowerCase()} × {item.quantity}
                 </p>
               </div>
               <p style={{ fontSize: isMobile ? 14 : 16, fontWeight: 800, color: '#BE864B', margin: 0, flexShrink: 0 }}>
@@ -306,7 +362,8 @@ export default function OrderDetail() {
           <div style={{ borderTop: '1px solid rgba(0,0,0,0.06)', marginTop: 8, paddingTop: 14 }}>
             {[
               { label: 'Subtotal', value: `₦${order.subtotal.toLocaleString()}` },
-              { label: 'Gate delivery fee', value: `₦${order.deliveryFee.toLocaleString()}` },
+              { label: isBulk ? 'Bulk Pickup Hub fee' : 'Instant Delivery fee', value: `₦${order.deliveryFee.toLocaleString()}` },
+              ...(order.serviceFee > 0 ? [{ label: 'Platform service fee', value: `₦${order.serviceFee.toLocaleString()}` }] : []),
             ].map(r => (
               <div key={r.label} style={{
                 display: 'flex', justifyContent: 'space-between',
@@ -347,15 +404,29 @@ export default function OrderDetail() {
             borderRadius: 14, padding: isMobile ? '16px' : '20px 22px',
           }}>
             <h3 style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.1em', color: '#9C9488', marginBottom: 12 }}>
-              DELIVERY DETAILS
+              {isBulk ? 'BULK PICKUP HUB' : 'INSTANT DELIVERY'}
             </h3>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
               <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                <MapPin size={13} color="#BE864B" />
-                <span style={{ fontSize: 13, fontWeight: 600 }}>
-                  {order.deliveryHall}{order.deliveryRoom ? ` · ${order.deliveryRoom}` : ''}
+                {isBulk ? <Package size={14} color="#16A34A" /> : <Zap size={14} color="#BE864B" />}
+                <span style={{ fontSize: 12, fontWeight: 800, color: isBulk ? '#16A34A' : '#BE864B' }}>
+                  {isBulk ? 'Bulk Delivery (Pickup Manager Verified)' : 'Instant Delivery (Direct Rider)'}
                 </span>
               </div>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <MapPin size={13} color="#BE864B" />
+                <span style={{ fontSize: 13, fontWeight: 600 }}>
+                  {order.pickupPointName || order.deliveryHall}{order.deliveryRoom ? ` · ${order.deliveryRoom}` : ''}
+                </span>
+              </div>
+              {isBulk && order.pickupSlotLabel && (
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <Clock size={13} color="#16A34A" />
+                  <span style={{ fontSize: 12.5, fontWeight: 700, color: '#166534' }}>
+                    {order.pickupSlotLabel}
+                  </span>
+                </div>
+              )}
               <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                 <Phone size={13} color="#BE864B" />
                 <span style={{ fontSize: 13, fontWeight: 600 }}>{order.recipientPhone}</span>

@@ -1,11 +1,15 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { ArrowRight, ShieldCheck, Truck } from 'lucide-react'
+import {
+  ArrowRight, ShieldCheck, Truck, MapPin, ChevronLeft, ChevronRight,
+  Package, Zap, X, Sparkles,
+} from 'lucide-react'
 import Navbar from '../components/common/Navbar'
 import Footer from '../components/common/Footer'
-import useCartStore from '../store/cartStore'
+import LocationPicker from '../components/common/LocationPicker'
 import { useIsMobile, useIsTablet } from '../hooks/useWindowSize'
 import useAuthStore from '../store/authStore'
+import useDeliveryLocation from '../store/deliveryLocationStore'
 import ProductCard from '../components/product/ProductCard'
 import api from '../lib/axios'
 
@@ -17,81 +21,290 @@ const HERO_IMAGES = [
   'https://images.unsplash.com/photo-1509440159596-0249088772ff?auto=format&fit=crop&w=1920&q=95',
 ]
 
-const CATEGORIES = [
-  { label: 'All Items', to: '/marketplace' },
-  { label: 'Grains & Cereals', to: '/category/grains' },
-  { label: 'Snacks & Beverages', to: '/category/snacks' },
-  { label: 'Oils & Spices', to: '/category/oils' },
-  { label: 'Tubers', to: '/category/tubers' },
-  { label: 'Pepper & Vegetables', to: '/category/vegetables' },
-  { label: 'Proteins', to: '/category/proteins' },
-  { label: 'Special Offers', to: '/special-deals' },
-]
-
-const BROWSE_CATEGORIES = [
-  { label: 'Grains', to: '/category/grains', img: 'https://images.unsplash.com/photo-1586201375761-83865001e31c?auto=format&fit=crop&w=600&q=85' },
-  { label: 'Proteins', to: '/category/proteins', img: 'https://images.unsplash.com/photo-1615141982883-c7ad0e69fd62?auto=format&fit=crop&w=600&q=85' },
-  { label: 'Tubers', to: '/category/tubers', img: 'https://images.unsplash.com/photo-1603048297172-c92544798d5a?auto=format&fit=crop&w=600&q=85' },
-  { label: 'Pure Oils', to: '/category/oils', img: 'https://images.unsplash.com/photo-1474979266404-7eaacbcd87c5?auto=format&fit=crop&w=600&q=85' },
-  { label: 'Vegetables', to: '/category/vegetables', img: 'https://images.unsplash.com/photo-1540420773420-3366772f4999?auto=format&fit=crop&w=600&q=85' },
-]
-
-const STUDENT_FAVORITES = [
-  { id: 1, name: 'Ofada Rice (1kg)', tag: 'LOCAL HARVEST', price: 3200, sellers: 7, img: 'https://images.unsplash.com/photo-1586201375761-83865001e31c?auto=format&fit=crop&w=600&q=85' },
-  { id: 2, name: 'Garri (5kg)', tag: 'IJEBU WHITE', price: 5500, sellers: 11, img: 'https://images.unsplash.com/photo-1586201375761-83865001e31c?auto=format&fit=crop&w=600&q=85' },
-  { id: 3, name: 'Groundnut Oil (75cl)', tag: 'COLD PRESSED', price: 2400, sellers: 4, img: 'https://images.unsplash.com/photo-1474979266404-7eaacbcd87c5?auto=format&fit=crop&w=600&q=85' },
-  { id: 4, name: 'Zobo Drink (1L)', tag: 'FRESH DAILY', price: 1000, sellers: 3, img: 'https://images.unsplash.com/photo-1600271886742-f049cd451bba?auto=format&fit=crop&w=600&q=85' },
-]
+// Visual icons & thumbnails for Chowdeck-style category chips
+const CATEGORY_META = {
+  'Grains & Cereals': { icon: '🌾', short: 'Grains', img: 'https://images.unsplash.com/photo-1586201375761-83865001e31c?auto=format&fit=crop&w=300&q=80' },
+  'Proteins & Meat': { icon: '🥩', short: 'Proteins', img: 'https://images.unsplash.com/photo-1615141982883-c7ad0e69fd62?auto=format&fit=crop&w=300&q=80' },
+  'Tubers & Roots': { icon: '🍠', short: 'Tubers', img: 'https://images.unsplash.com/photo-1590868309235-ea34bed7bd7f?auto=format&fit=crop&w=300&q=80' },
+  'Oils & Spices': { icon: '🫒', short: 'Oils & Spices', img: 'https://images.unsplash.com/photo-1474979266404-7eaacbcd87c5?auto=format&fit=crop&w=300&q=80' },
+  'Pepper & Vegetables': { icon: '🥬', short: 'Vegetables', img: 'https://images.unsplash.com/photo-1540420773420-3366772f4999?auto=format&fit=crop&w=300&q=80' },
+  'Snacks & Beverages': { icon: '🥐', short: 'Snacks', img: 'https://images.unsplash.com/photo-1555507036-ab1f4038808a?auto=format&fit=crop&w=300&q=80' },
+  'Bread & Bakery': { icon: '🍞', short: 'Bakery', img: 'https://images.unsplash.com/photo-1509440159596-0249088772ff?auto=format&fit=crop&w=300&q=80' },
+  'Beverages & Drinks': { icon: '🧃', short: 'Drinks', img: 'https://images.unsplash.com/photo-1600271886742-f049cd451bba?auto=format&fit=crop&w=300&q=80' },
+  'Noodles & Pasta': { icon: '🍜', short: 'Noodles', img: 'https://images.unsplash.com/photo-1608897013039-887f21d8c804?auto=format&fit=crop&w=300&q=80' },
+  'Rice & Beans': { icon: '🍚', short: 'Rice & Beans', img: 'https://images.unsplash.com/photo-1536304993881-ff86e0c9b516?auto=format&fit=crop&w=300&q=80' },
+  'Dairy & Eggs': { icon: '🥚', short: 'Dairy & Eggs', img: 'https://images.unsplash.com/photo-1582722872445-44dc5f7e3c8f?auto=format&fit=crop&w=300&q=80' },
+  'Frozen Foods': { icon: '🧊', short: 'Frozen', img: 'https://images.unsplash.com/photo-1587593810167-a84920ea0781?auto=format&fit=crop&w=300&q=80' },
+  'Fruits': { icon: '🍌', short: 'Fruits', img: 'https://images.unsplash.com/photo-1528825871115-3581a5387919?auto=format&fit=crop&w=300&q=80' },
+  'Packed Foodstuff & Staples': { icon: '🧺', short: 'Staples' },
+  'Condiments & Seasonings': { icon: '🧂', short: 'Seasonings' },
+  'Home Essentials': { icon: '🏠', short: 'Home' },
+  'Toiletries': { icon: '🧴', short: 'Toiletries' },
+  'Laundry & Cleaning': { icon: '🫧', short: 'Laundry' },
+  'Stationery & Books': { icon: '📚', short: 'Stationery' },
+  'Kitchen Utensils': { icon: '🍳', short: 'Kitchen' },
+}
 
 const FEATURES = [
-  { icon: <Truck size={20} />, title: 'Gate Delivery', desc: 'Standard ₦200 fee to all residence hall gates.' },
-  { icon: <ShieldCheck size={20} />, title: 'Escrow Security', desc: 'Funds released only upon delivery confirmation.' },
+  {
+    icon: <Zap size={19} />,
+    title: 'Instant Delivery',
+    desc: 'Direct rider delivery to your hall gate or off-campus address with distance-based fair pricing.',
+  },
+  {
+    icon: <Package size={19} />,
+    title: 'Bulk Pickup Hubs',
+    desc: 'Save up to 60% with scheduled 8am, 12pm, 3pm & 6pm drops at campus hubs & Mayfair.',
+  },
+  {
+    icon: <ShieldCheck size={19} />,
+    title: 'Escrow Security',
+    desc: 'Funds stay safe in escrow until your 6-digit code is verified and you confirm receipt.',
+  },
 ]
+
+function CategoryShelf({ section, isMobile }) {
+  const rowRef = useRef(null)
+  const meta = CATEGORY_META[section.category] || { icon: '🛒', short: section.category }
+
+  function scrollByDir(dir) {
+    if (!rowRef.current) return
+    rowRef.current.scrollBy({ left: dir * 560, behavior: 'smooth' })
+  }
+
+  return (
+    <div id={`cat-${section.category.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`} style={{ marginBottom: isMobile ? 28 : 40 }}>
+      {/* Shelf Header */}
+      <div style={{
+        display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+        marginBottom: isMobile ? 12 : 16, gap: 12,
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div style={{
+            width: isMobile ? 34 : 40, height: isMobile ? 34 : 40,
+            borderRadius: 12, backgroundColor: 'white',
+            border: '1px solid #EAE3D9',
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            fontSize: isMobile ? 17 : 20, flexShrink: 0,
+            boxShadow: '0 2px 6px rgba(0,0,0,0.03)',
+          }}>
+            {meta.icon}
+          </div>
+          <div>
+            <h2 style={{
+              fontSize: isMobile ? 16 : 21, fontWeight: 900,
+              letterSpacing: '-0.4px', margin: 0, color: '#1A1A1A',
+            }}>
+              {section.category}
+            </h2>
+            <p style={{ fontSize: 11, color: '#8C8479', margin: '1px 0 0', fontWeight: 600 }}>
+              {section.count} item{section.count === 1 ? '' : 's'} available
+            </p>
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          {!isMobile && section.products.length > 4 && (
+            <div style={{ display: 'flex', gap: 6, marginRight: 6 }}>
+              <button
+                type="button"
+                onClick={() => scrollByDir(-1)}
+                aria-label={`Scroll ${section.category} left`}
+                style={arrowBtn}
+              >
+                <ChevronLeft size={16} />
+              </button>
+              <button
+                type="button"
+                onClick={() => scrollByDir(1)}
+                aria-label={`Scroll ${section.category} right`}
+                style={arrowBtn}
+              >
+                <ChevronRight size={16} />
+              </button>
+            </div>
+          )}
+          <Link
+            to={`/marketplace?category=${encodeURIComponent(section.category)}`}
+            style={{
+              fontSize: 12, fontWeight: 800, color: '#BE6B1A',
+              textDecoration: 'none', display: 'inline-flex',
+              alignItems: 'center', gap: 4, whiteSpace: 'nowrap',
+            }}
+          >
+            See all <ArrowRight size={13} />
+          </Link>
+        </div>
+      </div>
+
+      {/* Horizontal scrollable product strip (Chowdeck style) */}
+      <div
+        ref={rowRef}
+        style={{
+          display: 'flex',
+          gap: isMobile ? 10 : 16,
+          overflowX: 'auto',
+          scrollSnapType: 'x proximity',
+          scrollbarWidth: 'none',
+          paddingBottom: 6,
+          WebkitOverflowScrolling: 'touch',
+        }}
+      >
+        {section.products.map(p => (
+          <div
+            key={p.id}
+            style={{
+              flex: `0 0 ${isMobile ? '176px' : '256px'}`,
+              scrollSnapAlign: 'start',
+            }}
+          >
+            <ProductCard product={p} />
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
 
 export default function Home() {
   const navigate = useNavigate()
   const isMobile = useIsMobile()
   const isTablet = useIsTablet()
   const { user } = useAuthStore()
+  const deliveryLoc = useDeliveryLocation(s => s.location)
+  const setDeliveryLoc = useDeliveryLocation(s => s.setLocation)
 
   const [heroIdx, setHeroIdx] = useState(0)
   const [heroOpacity, setHeroOpacity] = useState(1)
-  const [activeTab, setActiveTab] = useState(0)
+  const [sections, setSections] = useState([])
+  const [selectedCategory, setSelectedCategory] = useState('ALL')
+  const [catalogLoading, setCatalogLoading] = useState(true)
+  const [showLocationModal, setShowLocationModal] = useState(false)
+  const catalogRef = useRef(null)
 
   const cols = isMobile ? 2 : isTablet ? 3 : 4
-  const browseCols = isMobile ? 3 : 5
-  const [favorites, setFavorites] = useState([])
-useEffect(() => {
-  api.get('/products?limit=4', { silent: true })
-    .then(res => setFavorites(res.data.products || []))
-    .catch(() => {})
-}, [])
 
   useEffect(() => {
-    // Preload hero images so slide transitions are instant and crisp
+    let alive = true
+    setCatalogLoading(true)
+
+    api.get('/products/by-category?perCategory=14', { silent: true })
+      .then(res => {
+        if (!alive) return
+        setSections(res.data.sections || [])
+      })
+      .catch(async () => {
+        // Fallback if older server endpoint is running
+        try {
+          const res = await api.get('/products?limit=60', { silent: true })
+          if (!alive) return
+          const map = new Map()
+          for (const p of res.data.products || []) {
+            const cat = p.category || 'Marketplace'
+            if (!map.has(cat)) map.set(cat, { category: cat, count: 0, products: [] })
+            const entry = map.get(cat)
+            entry.count += 1
+            entry.products.push(p)
+          }
+          setSections([...map.values()].sort((a, b) => b.count - a.count))
+        } catch {
+          if (alive) setSections([])
+        }
+      })
+      .finally(() => {
+        if (alive) setCatalogLoading(false)
+      })
+
+    return () => { alive = false }
+  }, [])
+
+  useEffect(() => {
     HERO_IMAGES.forEach(src => {
       const img = new Image()
       img.src = src
     })
-
     const interval = setInterval(() => {
       setHeroOpacity(0)
       setTimeout(() => {
         setHeroIdx(i => (i + 1) % HERO_IMAGES.length)
         setHeroOpacity(1)
       }, 350)
-    }, 5000)
+    }, 5500)
     return () => clearInterval(interval)
   }, [])
 
+  function handlePickCategory(cat) {
+    setSelectedCategory(cat)
+    if (catalogRef.current) {
+      const top = catalogRef.current.getBoundingClientRect().top + window.scrollY - 72
+      window.scrollTo({ top, behavior: 'smooth' })
+    }
+  }
+
+  const activeSection = selectedCategory === 'ALL'
+    ? null
+    : sections.find(s => s.category === selectedCategory) || null
+
   return (
-    <div style={{ fontFamily: 'Inter, sans-serif', backgroundColor: 'var(--cream)' }}>
+    <div style={{ fontFamily: 'Inter, sans-serif', backgroundColor: 'var(--cream, #F7F4EF)' }}>
       <Navbar />
+
+      {/* ── DELIVERY LOCATION STRIP (Chowdeck-style) ── */}
+      <div style={{
+        backgroundColor: '#FAF7F2',
+        borderBottom: '1px solid #EBE4DA',
+      }}>
+        <div style={{
+          maxWidth: 1200, margin: '0 auto',
+          padding: isMobile ? '9px 16px' : '10px 28px',
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12,
+        }}>
+          <button
+            type="button"
+            onClick={() => setShowLocationModal(true)}
+            style={{
+              display: 'inline-flex', alignItems: 'center', gap: 8,
+              background: 'none', border: 'none', padding: 0,
+              cursor: 'pointer', fontFamily: 'Inter, sans-serif',
+              color: '#1D1D1D', minWidth: 0, textAlign: 'left',
+            }}
+          >
+            <span style={{
+              width: 28, height: 28, borderRadius: '50%',
+              backgroundColor: '#FFF0DF', color: '#BE6B1A',
+              display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+              flexShrink: 0,
+            }}>
+              <MapPin size={15} strokeWidth={2.4} />
+            </span>
+            <span style={{ fontSize: isMobile ? 12 : 13, minWidth: 0 }}>
+              <span style={{ color: '#7F766B', fontWeight: 500 }}>Delivering to </span>
+              <strong style={{ color: '#1A1A1A', fontWeight: 800 }}>
+                {deliveryLoc?.name || 'Set your campus / Mayfair location'}
+              </strong>
+              <span style={{ color: '#BE6B1A', fontWeight: 700, marginLeft: 6 }}>
+                {deliveryLoc ? 'Change' : 'Set now →'}
+              </span>
+            </span>
+          </button>
+
+          {!isMobile && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 14, fontSize: 11.5, color: '#6E665C', fontWeight: 600 }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                <Zap size={13} color="#BE6B1A" /> Instant Delivery
+              </span>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                <Package size={13} color="#16A34A" /> Bulk Pickup (8am · 12pm · 3pm · 6pm)
+              </span>
+            </div>
+          )}
+        </div>
+      </div>
 
       {/* ── HERO ── */}
       <section style={{
         position: 'relative', overflow: 'hidden',
-        minHeight: isMobile ? 480 : 580, backgroundColor: '#1E1A16',
+        minHeight: isMobile ? 420 : 500, backgroundColor: '#1E1A16',
       }}>
         <img
           src={HERO_IMAGES[heroIdx]} alt="Fresh campus groceries"
@@ -109,424 +322,444 @@ useEffect(() => {
         <div style={{
           position: 'absolute', inset: 0,
           background: isMobile
-            ? 'linear-gradient(to bottom, rgba(20,16,12,0.12) 0%, rgba(20,16,12,0.55) 100%)'
-            : 'linear-gradient(90deg, rgba(20,16,12,0.55) 0%, rgba(20,16,12,0.22) 48%, rgba(20,16,12,0.05) 100%)',
+            ? 'linear-gradient(to bottom, rgba(20,16,12,0.18) 0%, rgba(20,16,12,0.62) 100%)'
+            : 'linear-gradient(90deg, rgba(20,16,12,0.58) 0%, rgba(20,16,12,0.22) 50%, rgba(20,16,12,0.06) 100%)',
         }} />
         <div style={{
           position: 'relative', zIndex: 2,
           maxWidth: 1200, margin: '0 auto',
-          padding: isMobile ? '36px 16px 36px' : '28px 28px',
-          minHeight: isMobile ? 460 : 560,
+          padding: isMobile ? '28px 16px' : '28px 28px',
+          minHeight: isMobile ? 420 : 500,
           display: 'flex', alignItems: isMobile ? 'flex-end' : 'center',
         }}>
           <div style={{
-            maxWidth: isMobile ? '100%' : 480,
-            padding: isMobile ? '24px 20px 28px' : '50px 56px 50px 44px',
-            backgroundColor: 'rgba(255,255,255,0.88)',
+            maxWidth: isMobile ? '100%' : 500,
+            padding: isMobile ? '22px 18px 24px' : '42px 44px',
+            backgroundColor: 'rgba(255,255,255,0.91)',
             borderRadius: isMobile ? 16 : 20,
             backdropFilter: 'blur(8px)',
-            boxShadow: '0 4px 32px rgba(0,0,0,0.06)',
+            boxShadow: '0 6px 32px rgba(0,0,0,0.08)',
             width: '100%',
           }}>
             <span style={{
               display: 'inline-block', backgroundColor: '#F5E6CC', color: '#7A4F28',
-              fontSize: isMobile ? 9 : 10, fontWeight: 700, letterSpacing: '0.13em',
-              padding: '5px 14px', borderRadius: 999, marginBottom: isMobile ? 12 : 20,
+              fontSize: isMobile ? 9 : 10, fontWeight: 800, letterSpacing: '0.12em',
+              padding: '5px 12px', borderRadius: 999, marginBottom: isMobile ? 10 : 16,
             }}>
-              OAU EXCLUSIVE DELIVERY
+              OAU CAMPUS &amp; MAYFAIR DELIVERY
             </span>
             <h1 style={{
-              fontSize: isMobile ? 26 : 50, fontWeight: 900, lineHeight: 1.1,
-              letterSpacing: '-1.5px', color: '#1A1A1A', margin: '0 0 14px',
+              fontSize: isMobile ? 25 : 44, fontWeight: 900, lineHeight: 1.1,
+              letterSpacing: '-1.2px', color: '#1A1A1A', margin: '0 0 12px',
             }}>
-              Freshness delivered to your{' '}
-              <span style={{ color: '#BE6B1A' }}>hostel door.</span>
+              Fresh groceries,{' '}
+              <span style={{ color: '#BE6B1A' }}>instant or bulk pickup.</span>
             </h1>
             <p style={{
-              fontSize: isMobile ? 13 : 14, color: '#7F766B',
-              lineHeight: 1.7, margin: '0 0 22px',
+              fontSize: isMobile ? 12.5 : 14, color: '#6E665C',
+              lineHeight: 1.65, margin: '0 0 20px',
             }}>
-              Sourced directly from local farmers around Ile-Ife, delivered with precision to your hall gate.
+              Order direct Instant Delivery to your hall gate, or save up to 60% with scheduled Bulk Pickup at central campus hubs &amp; Mayfair.
             </p>
-            <div style={{ display: 'flex', gap: isMobile ? 8 : 10 }}>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
               <button
                 onClick={() => navigate('/marketplace')}
                 style={{
                   backgroundColor: '#BE6B1A', color: 'white', border: 'none',
-                  borderRadius: 999, padding: isMobile ? '12px 22px' : '14px 30px',
-                  fontWeight: 700, fontSize: isMobile ? 11 : 12,
-                  letterSpacing: '0.1em', cursor: 'pointer', fontFamily: 'Inter, sans-serif',
+                  borderRadius: 999, padding: isMobile ? '11px 20px' : '13px 28px',
+                  fontWeight: 800, fontSize: isMobile ? 11 : 12,
+                  letterSpacing: '0.08em', cursor: 'pointer', fontFamily: 'Inter, sans-serif',
                 }}
               >
-                SHOP NOW
+                SHOP ALL GOODS
               </button>
               <button
-                onClick={() => navigate('/vendors')}
+                onClick={() => navigate('/special-deals')}
                 style={{
                   backgroundColor: 'white', color: '#1A1A1A',
                   border: '1.5px solid #D0CBC4', borderRadius: 999,
-                  padding: isMobile ? '12px 22px' : '14px 30px',
+                  padding: isMobile ? '11px 18px' : '13px 24px',
                   fontWeight: 700, fontSize: isMobile ? 11 : 12,
-                  letterSpacing: '0.1em', cursor: 'pointer', fontFamily: 'Inter, sans-serif',
+                  letterSpacing: '0.06em', cursor: 'pointer', fontFamily: 'Inter, sans-serif',
+                  display: 'inline-flex', alignItems: 'center', gap: 6,
                 }}
               >
-                VENDORS
+                <Sparkles size={13} color="#BE6B1A" /> SPECIAL DEALS
               </button>
             </div>
           </div>
         </div>
       </section>
 
-      {/* ── CATEGORY TABS ── */}
-      <section style={{ padding: '20px 0 0', backgroundColor: 'var(--cream)' }}>
-        <div style={{ maxWidth: 1200, margin: '0 auto', padding: '0 16px' }}>
+      {/* ── CHOWDECK-STYLE STICKY CATEGORY BAR ── */}
+      <div
+        ref={catalogRef}
+        style={{
+          position: 'sticky',
+          top: 60,
+          zIndex: 60,
+          backgroundColor: 'rgba(247, 244, 239, 0.96)',
+          backdropFilter: 'blur(8px)',
+          borderBottom: '1px solid #E9E2D8',
+          padding: isMobile ? '12px 0' : '14px 0',
+        }}
+      >
+        <div style={{ maxWidth: 1200, margin: '0 auto', padding: isMobile ? '0 16px' : '0 28px' }}>
           <div style={{
-            display: 'flex', flexWrap: 'nowrap', gap: 8,
-            overflowX: 'auto', paddingBottom: 8, scrollbarWidth: 'none',
+            display: 'flex',
+            gap: isMobile ? 8 : 10,
+            overflowX: 'auto',
+            scrollbarWidth: 'none',
+            WebkitOverflowScrolling: 'touch',
+            alignItems: 'center',
           }}>
-            {CATEGORIES.map((cat, i) => (
-              <button
-                key={cat.label}
-                onClick={() => { setActiveTab(i); navigate(cat.to) }}
-                style={{
-                  padding: isMobile ? '7px 12px' : '8px 14px',
-                  borderRadius: 'var(--radius-pill)',
-                  border: '1px solid var(--gray-border)',
-                  backgroundColor: activeTab === i ? 'var(--charcoal)' : 'white',
-                  color: activeTab === i ? 'white' : 'var(--charcoal)',
-                  fontWeight: 600, fontSize: isMobile ? 10 : 11,
-                  letterSpacing: '0.04em', cursor: 'pointer',
-                  transition: 'all 0.15s', whiteSpace: 'nowrap', flexShrink: 0,
-                  fontFamily: 'Inter, sans-serif',
-                }}
-              >
-                {cat.label.toUpperCase()}
-              </button>
-            ))}
+            <button
+              type="button"
+              onClick={() => setSelectedCategory('ALL')}
+              style={{
+                display: 'inline-flex', alignItems: 'center', gap: 7,
+                padding: isMobile ? '8px 14px' : '9px 16px',
+                borderRadius: 999,
+                border: `1.5px solid ${selectedCategory === 'ALL' ? '#1A1A1A' : '#E2DBD0'}`,
+                backgroundColor: selectedCategory === 'ALL' ? '#1A1A1A' : 'white',
+                color: selectedCategory === 'ALL' ? 'white' : '#1D1D1D',
+                fontWeight: 800, fontSize: isMobile ? 11.5 : 12.5,
+                cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0,
+                fontFamily: 'Inter, sans-serif', transition: 'all 0.15s',
+              }}
+            >
+              <span>🛒</span> All Categories
+            </button>
+
+            {sections.map(sec => {
+              const meta = CATEGORY_META[sec.category] || { icon: '📦', short: sec.category }
+              const active = selectedCategory === sec.category
+              return (
+                <button
+                  key={sec.category}
+                  type="button"
+                  onClick={() => handlePickCategory(sec.category)}
+                  style={{
+                    display: 'inline-flex', alignItems: 'center', gap: 7,
+                    padding: isMobile ? '8px 13px' : '9px 15px',
+                    borderRadius: 999,
+                    border: `1.5px solid ${active ? '#BE6B1A' : '#E2DBD0'}`,
+                    backgroundColor: active ? '#BE6B1A' : 'white',
+                    color: active ? 'white' : '#39332E',
+                    fontWeight: active ? 800 : 700,
+                    fontSize: isMobile ? 11.5 : 12.5,
+                    cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0,
+                    fontFamily: 'Inter, sans-serif', transition: 'all 0.15s',
+                  }}
+                >
+                  <span>{meta.icon}</span>
+                  <span>{meta.short}</span>
+                  <span style={{
+                    fontSize: 10, fontWeight: 800,
+                    padding: '1px 6px', borderRadius: 999,
+                    backgroundColor: active ? 'rgba(255,255,255,0.22)' : '#F5EFE6',
+                    color: active ? 'white' : '#8C8479',
+                  }}>
+                    {sec.count}
+                  </span>
+                </button>
+              )
+            })}
           </div>
         </div>
-      </section>
+      </div>
 
-      {/* ── BROWSE CATEGORIES ── */}
-      <section style={{ padding: isMobile ? '24px 0' : '48px 0' }}>
-        <div style={{ maxWidth: 1200, margin: '0 auto', padding: '0 16px' }}>
-          <div style={{
-            display: 'flex', justifyContent: 'space-between',
-            alignItems: 'flex-end', marginBottom: isMobile ? 14 : 20,
-          }}>
-            <div>
-              <h2 style={{ fontSize: isMobile ? 18 : 26, fontWeight: 900, letterSpacing: '-0.5px', margin: 0 }}>
-                BROWSE CATEGORIES
-              </h2>
-              {!isMobile && (
-                <p style={{ fontSize: 11, letterSpacing: '0.1em', color: 'var(--gray-muted)', marginTop: 4 }}>
-                  SELECTED FOR THE ACADEMIC COMMUNITY
-                </p>
-              )}
-            </div>
-            <Link to="/marketplace" style={{
-              fontSize: 11, fontWeight: 700, color: 'var(--amber)',
-              letterSpacing: '0.06em', textDecoration: 'none',
+      {/* ── CATEGORIZED PRODUCT SESSIONS (CHOWDECK-STYLE) ── */}
+      <section style={{ padding: isMobile ? '22px 0 32px' : '34px 0 44px' }}>
+        <div style={{ maxWidth: 1200, margin: '0 auto', padding: isMobile ? '0 16px' : '0 28px' }}>
+          {catalogLoading ? (
+            <div style={{
+              display: 'grid',
+              gridTemplateColumns: `repeat(${cols}, 1fr)`,
+              gap: isMobile ? 10 : 18,
             }}>
-              VIEW ALL
-            </Link>
-          </div>
-
-          <div style={{
-            display: 'grid',
-            gridTemplateColumns: `repeat(${isMobile ? 3 : browseCols}, 1fr)`,
-            gap: isMobile ? 10 : 16,
-          }}>
-            {BROWSE_CATEGORIES.slice(0, isMobile ? 3 : 5).map(cat => (
-              <Link key={cat.label} to={cat.to} style={{ textDecoration: 'none', color: 'inherit' }}>
-                <div>
-                  <div style={{
-                    borderRadius: 'var(--radius-lg)', overflow: 'hidden',
-                    aspectRatio: '1', marginBottom: isMobile ? 6 : 8,
-                  }}>
-                    <img src={cat.img} alt={cat.label}
-                      style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+              {[...Array(8)].map((_, i) => (
+                <div key={i} style={{ backgroundColor: 'white', borderRadius: 14, overflow: 'hidden', border: '1px solid rgba(0,0,0,0.06)' }}>
+                  <div style={{ height: isMobile ? 136 : 182, backgroundColor: '#EFEAE2' }} />
+                  <div style={{ padding: 14 }}>
+                    <div style={{ height: 10, width: '55%', backgroundColor: '#EFEAE2', borderRadius: 4, marginBottom: 8 }} />
+                    <div style={{ height: 12, width: '85%', backgroundColor: '#EFEAE2', borderRadius: 4, marginBottom: 14 }} />
+                    <div style={{ height: 32, backgroundColor: '#EFEAE2', borderRadius: 8 }} />
                   </div>
-                  <p style={{
-                    fontSize: isMobile ? 10 : 12, fontWeight: 700,
-                    letterSpacing: '0.06em', margin: 0, textAlign: 'center',
-                  }}>
-                    {cat.label.toUpperCase()}
-                  </p>
                 </div>
-              </Link>
-            ))}
-          </div>
-
-          {isMobile && (
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 10 }}>
-              {BROWSE_CATEGORIES.slice(3).map(cat => (
-                <Link key={cat.label} to={cat.to} style={{ textDecoration: 'none', color: 'inherit' }}>
-                  <div>
-                    <div style={{
-                      borderRadius: 'var(--radius-lg)', overflow: 'hidden',
-                      aspectRatio: '1', marginBottom: 6,
-                    }}>
-                      <img src={cat.img} alt={cat.label}
-                        style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
-                    </div>
-                    <p style={{ fontSize: 10, fontWeight: 700, letterSpacing: '0.06em', margin: 0, textAlign: 'center' }}>
-                      {cat.label.toUpperCase()}
-                    </p>
-                  </div>
-                </Link>
               ))}
             </div>
-          )}
+          ) : sections.length === 0 ? (
+            <div style={{
+              backgroundColor: 'white', borderRadius: 16, padding: '48px 24px',
+              textAlign: 'center', border: '1px solid #E9E2D8',
+            }}>
+              <p style={{ fontSize: 36, margin: '0 0 10px' }}>🧺</p>
+              <h3 style={{ fontSize: 18, fontWeight: 900, margin: '0 0 6px' }}>Fresh goods arriving soon</h3>
+              <p style={{ fontSize: 13, color: '#7F766B', margin: '0 0 18px' }}>
+                Explore the full marketplace or check out our verified campus vendors.
+              </p>
+              <button
+                onClick={() => navigate('/marketplace')}
+                style={{
+                  backgroundColor: '#1A1A1A', color: 'white', border: 'none',
+                  borderRadius: 999, padding: '12px 26px', fontWeight: 700, fontSize: 12, cursor: 'pointer',
+                }}
+              >
+                VIEW MARKETPLACE
+              </button>
+            </div>
+          ) : selectedCategory === 'ALL' ? (
+            <>
+              {sections.map(section => (
+                <CategoryShelf key={section.category} section={section} isMobile={isMobile} />
+              ))}
+            </>
+          ) : activeSection ? (
+            <div>
+              <div style={{
+                display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+                flexWrap: 'wrap', gap: 12, marginBottom: 18,
+              }}>
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCategory('ALL')}
+                    style={{
+                      background: 'none', border: 'none', padding: 0,
+                      color: '#BE6B1A', fontSize: 12, fontWeight: 700,
+                      cursor: 'pointer', marginBottom: 6, fontFamily: 'Inter, sans-serif',
+                    }}
+                  >
+                    ← Back to all categories
+                  </button>
+                  <h2 style={{ fontSize: isMobile ? 20 : 28, fontWeight: 900, margin: 0, letterSpacing: '-0.5px' }}>
+                    {(CATEGORY_META[activeSection.category]?.icon || '🛒')} {activeSection.category}
+                  </h2>
+                </div>
+                <Link
+                  to={`/marketplace?category=${encodeURIComponent(activeSection.category)}`}
+                  style={{
+                    fontSize: 12, fontWeight: 800, color: '#BE6B1A',
+                    textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 4,
+                  }}
+                >
+                  Filter &amp; see all ({activeSection.count}) <ArrowRight size={14} />
+                </Link>
+              </div>
+
+              <div style={{
+                display: 'grid',
+                gridTemplateColumns: `repeat(${cols}, 1fr)`,
+                gap: isMobile ? 10 : 18,
+              }}>
+                {activeSection.products.map(p => (
+                  <ProductCard key={p.id} product={p} />
+                ))}
+              </div>
+            </div>
+          ) : null}
         </div>
       </section>
 
-      {/* ── BROWSE VENDORS ── */}
+      {/* ── BROWSE VENDORS STRIP ── */}
       <section style={{ padding: '0 0 28px' }}>
-        <div style={{ maxWidth: 1200, margin: '0 auto', padding: '0 16px' }}>
+        <div style={{ maxWidth: 1200, margin: '0 auto', padding: isMobile ? '0 16px' : '0 28px' }}>
           <div
             onClick={() => navigate('/vendors')}
             style={{
-              backgroundColor: 'white', border: '1px solid var(--gray-border)',
-              borderRadius: 'var(--radius-lg)',
-              padding: isMobile ? '14px 16px' : '16px 24px',
+              backgroundColor: 'white', border: '1px solid #E8E1D7',
+              borderRadius: 16,
+              padding: isMobile ? '14px 16px' : '18px 24px',
               display: 'flex', alignItems: 'center',
               justifyContent: 'space-between', cursor: 'pointer',
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
               <div style={{
-                width: isMobile ? 36 : 44, height: isMobile ? 36 : 44,
-                borderRadius: 10, backgroundColor: 'var(--amber-pale)',
+                width: isMobile ? 38 : 44, height: isMobile ? 38 : 44,
+                borderRadius: 12, backgroundColor: '#FFF3E4',
                 display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 20,
               }}>
                 🏪
               </div>
               <div>
-                <p style={{ fontSize: isMobile ? 13 : 14, fontWeight: 800, margin: '0 0 2px' }}>
-                  Browse Campus Vendors
+                <p style={{ fontSize: isMobile ? 13.5 : 15, fontWeight: 800, margin: '0 0 2px', color: '#1D1D1D' }}>
+                  Browse Verified Campus Vendors
                 </p>
-                <p style={{ fontSize: isMobile ? 11 : 12, color: 'var(--gray-muted)', margin: 0 }}>
-                  Verified vendors · Delivering to your hall gate
+                <p style={{ fontSize: isMobile ? 11 : 12.5, color: '#7F766B', margin: 0 }}>
+                  Compare prices, distances, and delivery options across OAU &amp; Ile-Ife
                 </p>
               </div>
             </div>
             <div style={{
               display: 'flex', alignItems: 'center', gap: 4,
-              color: 'var(--amber)', fontSize: 12, fontWeight: 700,
+              color: '#BE6B1A', fontSize: 12, fontWeight: 800,
             }}>
-              {!isMobile && 'View all'} <ArrowRight size={14} />
+              {!isMobile && 'View all'} <ArrowRight size={15} />
             </div>
           </div>
         </div>
       </section>
 
-      {/* ── STUDENT FAVORITES ── */}
-      <section style={{ padding: '0 0 40px' }}>
-        <div style={{ maxWidth: 1200, margin: '0 auto', padding: '0 16px' }}>
-          <div style={{
-            display: 'flex', justifyContent: 'space-between',
-            alignItems: 'flex-end', marginBottom: isMobile ? 14 : 20,
-          }}>
-            <div>
-              <h2 style={{ fontSize: isMobile ? 18 : 32, fontWeight: 900, letterSpacing: '-0.5px', margin: 0 }}>
-                STUDENT FAVORITES
-              </h2>
-              {!isMobile && (
-                <p style={{ fontSize: 11, letterSpacing: '0.1em', color: 'var(--gray-muted)', marginTop: 4 }}>
-                  HIGH-DEMAND ESSENTIALS FOR CAMPUS LIVING
-                </p>
-              )}
-            </div>
-            <Link to="/marketplace" style={{
-              fontSize: 11, fontWeight: 700, color: 'var(--amber)',
-              letterSpacing: '0.06em', textDecoration: 'none',
-              display: 'flex', alignItems: 'center', gap: 4,
-            }}>
-              ALL <ArrowRight size={13} />
-            </Link>
-          </div>
-
+      {/* ── DELIVERY & ESCROW VALUE CARDS + SELLER CTA ── */}
+      <section style={{ padding: '0 0 56px' }}>
+        <div style={{ maxWidth: 1200, margin: '0 auto', padding: isMobile ? '0 16px' : '0 28px' }}>
           <div style={{
             display: 'grid',
-            gridTemplateColumns: `repeat(${cols}, 1fr)`,
-            gap: isMobile ? 10 : 18,
+            gridTemplateColumns: isMobile ? '1fr' : 'repeat(3, 1fr)',
+            gap: 14,
+            marginBottom: 18,
           }}>
-            {(favorites.length ? favorites : STUDENT_FAVORITES).map(p => (
-              <ProductCard key={p.id} product={p} />
+            {FEATURES.map(f => (
+              <div key={f.title} style={{
+                backgroundColor: 'white', borderRadius: 14,
+                padding: isMobile ? '16px' : '22px 20px',
+                border: '1px solid #EBE4DA',
+              }}>
+                <div style={{
+                  width: 38, height: 38, borderRadius: 10,
+                  backgroundColor: '#FFF3E4', color: '#BE6B1A',
+                  display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  marginBottom: 12,
+                }}>
+                  {f.icon}
+                </div>
+                <h4 style={{ fontSize: 13, fontWeight: 900, letterSpacing: '0.03em', margin: '0 0 5px', color: '#1D1D1D' }}>
+                  {f.title.toUpperCase()}
+                </h4>
+                <p style={{ fontSize: 12, color: '#7F766B', lineHeight: 1.55, margin: 0 }}>
+                  {f.desc}
+                </p>
+              </div>
             ))}
           </div>
+
+          {user?.role !== 'VENDOR' ? (
+            <div
+              onClick={() => navigate('/vendor-onboarding')}
+              style={{
+                backgroundColor: '#BE6B1A', borderRadius: 16,
+                padding: isMobile ? '20px' : '26px 30px',
+                display: 'flex', justifyContent: 'space-between',
+                alignItems: 'center', cursor: 'pointer',
+              }}
+            >
+              <div>
+                <h3 style={{ fontSize: isMobile ? 17 : 22, fontWeight: 900, color: 'white', margin: '0 0 4px' }}>
+                  BECOME A SELLER ON BUYLENCE
+                </h3>
+                <p style={{ color: 'rgba(255,255,255,0.88)', fontSize: 12.5, margin: 0 }}>
+                  Turn your hostel room or kiosk into a thriving campus store with Instant &amp; Bulk delivery support.
+                </p>
+              </div>
+              <ArrowRight size={22} color="white" />
+            </div>
+          ) : (
+            <div
+              onClick={() => navigate('/vendor/dashboard')}
+              style={{
+                backgroundColor: '#1A1A1A', borderRadius: 16,
+                padding: isMobile ? '20px' : '26px 30px',
+                display: 'flex', justifyContent: 'space-between',
+                alignItems: 'center', cursor: 'pointer',
+              }}
+            >
+              <div>
+                <h3 style={{ fontSize: isMobile ? 17 : 22, fontWeight: 900, color: 'white', margin: '0 0 4px' }}>
+                  MANAGE YOUR STORE
+                </h3>
+                <p style={{ color: 'rgba(255,255,255,0.68)', fontSize: 12.5, margin: 0 }}>
+                  View Instant &amp; Bulk orders, products, pricing and earnings.
+                </p>
+              </div>
+              <ArrowRight size={22} color="white" />
+            </div>
+          )}
         </div>
       </section>
 
-      {/* ── PROMO GRID ── */}
-      <section style={{ padding: '0 0 48px' }}>
-        <div style={{ maxWidth: 1200, margin: '0 auto', padding: '0 16px' }}>
-          <div style={{
-            display: 'grid',
-            gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr',
-            gap: 16,
-          }}>
-
-            {/* Flash deal */}
-            <div style={{
-              borderRadius: 16,
-              padding: isMobile ? '24px 20px' : '36px',
-              display: 'flex', flexDirection: 'column', justifyContent: 'flex-end',
-              minHeight: isMobile ? 220 : 280,
-              position: 'relative', overflow: 'hidden',
-            }}>
-              <img
-                src="https://images.unsplash.com/photo-1542838132-92c53300491e?w=900&q=80"
-                alt="Semester Kit"
-                style={{
-                  position: 'absolute', inset: 0,
-                  width: '100%', height: '100%', objectFit: 'cover',
-                  display: 'block',
-                }}
-              />
-              <div style={{
-                position: 'absolute', inset: 0,
-                background: 'linear-gradient(to top, rgba(20,20,20,0.92) 0%, rgba(20,20,20,0.4) 60%, rgba(20,20,20,0.2) 100%)',
-              }} />
-              <div style={{
-                position: 'absolute', top: 16, right: 16,
-                fontSize: isMobile ? 48 : 72, fontWeight: 900,
-                color: 'rgba(255,255,255,0.12)', lineHeight: 1, userSelect: 'none',
-              }}>
-                FLASH
+      {/* ── LOCATION MODAL ── */}
+      {showLocationModal && (
+        <div
+          onClick={() => setShowLocationModal(false)}
+          style={{
+            position: 'fixed', inset: 0, zIndex: 1000,
+            backgroundColor: 'rgba(0,0,0,0.55)', backdropFilter: 'blur(6px)',
+            display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16,
+          }}
+        >
+          <div
+            onClick={e => e.stopPropagation()}
+            style={{
+              backgroundColor: 'white', borderRadius: 18,
+              width: '100%', maxWidth: 480, padding: '22px',
+              boxShadow: '0 20px 50px rgba(0,0,0,0.25)',
+              maxHeight: '90vh', overflowY: 'auto',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <MapPin size={18} color="#BE6B1A" />
+                <h3 style={{ fontSize: 16, fontWeight: 900, margin: 0 }}>Set Delivery Location</h3>
               </div>
-              <div style={{ position: 'relative', zIndex: 2 }}>
-                <span style={{
-                  backgroundColor: 'var(--amber)', color: 'white',
-                  fontSize: 10, fontWeight: 700, letterSpacing: '0.1em',
-                  padding: '4px 10px', borderRadius: 4,
-                  width: 'fit-content', marginBottom: 10, display: 'inline-block',
-                }}>
-                  WEEKEND SPECIAL
-                </span>
-                <h3 style={{
-                  fontSize: isMobile ? 20 : 26, fontWeight: 900,
-                  color: 'white', lineHeight: 1.2, marginBottom: 8,
-                }}>
-                  The Ultimate<br />Semester Kit
-                </h3>
-                <p style={{ color: 'rgba(255,255,255,0.85)', fontSize: 12, marginBottom: 16, lineHeight: 1.5 }}>
-                  Essential food bundle for the new semester.
-                </p>
-                <button
-                  onClick={() => navigate('/special-deals')}
-                  style={{
-                    backgroundColor: 'white', color: 'var(--charcoal)',
-                    border: 'none', borderRadius: 'var(--radius-pill)',
-                    padding: '11px 20px', fontWeight: 700, fontSize: 12,
-                    cursor: 'pointer', width: 'fit-content', fontFamily: 'Inter, sans-serif',
-                  }}
-                >
-                  CLAIM DEAL ₦25,000
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => setShowLocationModal(false)}
+                aria-label="Close"
+                style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#7F766B' }}
+              >
+                <X size={18} />
+              </button>
             </div>
 
-            {/* Right column */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <p style={{ fontSize: 12.5, color: '#7F766B', margin: '0 0 14px', lineHeight: 1.5 }}>
+              Use your verified GPS location or pick your campus hall / Mayfair area so we can calculate accurate delivery fees and highlight your closest Bulk Pickup Hub.
+            </p>
 
-              {/* Become a seller — hide for vendors */}
-              {user?.role !== 'VENDOR' && (
-                <div
-                  onClick={() => navigate('/vendor-onboarding')}
-                  style={{
-                    backgroundColor: 'var(--amber)', borderRadius: 16,
-                    padding: isMobile ? '18px 20px' : '24px',
-                    display: 'flex', justifyContent: 'space-between',
-                    alignItems: 'center', flex: 1, cursor: 'pointer',
-                    minHeight: isMobile ? 90 : 120,
-                  }}
-                >
-                  <div>
-                    <h3 style={{
-                      fontSize: isMobile ? 16 : 22, fontWeight: 900,
-                      color: 'white', lineHeight: 1.2, marginBottom: 6,
-                    }}>
-                      BECOME A SELLER
-                    </h3>
-                    <p style={{
-                      color: 'rgba(255,255,255,0.85)',
-                      fontSize: isMobile ? 11 : 12, lineHeight: 1.4, margin: 0,
-                    }}>
-                      Turn your hostel room into a business.
-                    </p>
-                  </div>
-                  <div style={{ fontSize: isMobile ? 28 : 36, opacity: 0.3 }}>🏪</div>
-                </div>
-              )}
+            <LocationPicker
+              value={deliveryLoc?.name || ''}
+              latitude={deliveryLoc?.latitude ?? null}
+              longitude={deliveryLoc?.longitude ?? null}
+              onChange={loc => setDeliveryLoc(loc)}
+              label="YOUR LOCATION"
+              placeholder="Choose hall, campus landmark or off-campus area..."
+              defaultMapOpen
+              inputStyle={{
+                width: '100%', padding: '11px 12px', border: '1px solid #E4DDD3',
+                borderRadius: 8, fontSize: 13, outline: 'none', boxSizing: 'border-box',
+                backgroundColor: 'white', fontFamily: 'Inter, sans-serif',
+              }}
+              labelStyle={{
+                fontSize: 10, fontWeight: 800, letterSpacing: '0.1em',
+                color: '#39332E', display: 'block',
+              }}
+            />
 
-              {/* Vendor dashboard shortcut */}
-              {user?.role === 'VENDOR' && (
-                <div
-                  onClick={() => navigate('/vendor/dashboard')}
-                  style={{
-                    backgroundColor: '#1A1A1A', borderRadius: 16,
-                    padding: isMobile ? '18px 20px' : '24px',
-                    display: 'flex', justifyContent: 'space-between',
-                    alignItems: 'center', flex: 1, cursor: 'pointer',
-                    minHeight: isMobile ? 90 : 120,
-                  }}
-                >
-                  <div>
-                    <h3 style={{
-                      fontSize: isMobile ? 16 : 22, fontWeight: 900,
-                      color: 'white', lineHeight: 1.2, marginBottom: 6,
-                    }}>
-                      YOUR STORE
-                    </h3>
-                    <p style={{
-                      color: 'rgba(255,255,255,0.6)',
-                      fontSize: isMobile ? 11 : 12, lineHeight: 1.4, margin: 0,
-                    }}>
-                      Manage products, orders and earnings.
-                    </p>
-                  </div>
-                  <ArrowRight size={24} color="rgba(255,255,255,0.4)" />
-                </div>
-              )}
-
-              {/* Feature cards */}
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: isMobile ? 10 : 12 }}>
-                {FEATURES.map(f => (
-                  <div key={f.title} style={{
-                    backgroundColor: 'white', borderRadius: 14,
-                    padding: isMobile ? '14px 12px' : '20px 18px',
-                  }}>
-                    <div style={{
-                      width: isMobile ? 32 : 38, height: isMobile ? 32 : 38,
-                      borderRadius: '50%', backgroundColor: 'var(--amber-pale)',
-                      display: 'flex', alignItems: 'center', justifyContent: 'center',
-                      color: 'var(--amber)', marginBottom: isMobile ? 8 : 10,
-                    }}>
-                      {f.icon}
-                    </div>
-                    <h4 style={{
-                      fontSize: isMobile ? 10 : 12, fontWeight: 800,
-                      letterSpacing: '0.04em', marginBottom: 4,
-                    }}>
-                      {f.title.toUpperCase()}
-                    </h4>
-                    <p style={{
-                      fontSize: isMobile ? 10 : 11,
-                      color: 'var(--gray-muted)', lineHeight: 1.5, margin: 0,
-                    }}>
-                      {f.desc}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            </div>
+            <button
+              type="button"
+              onClick={() => setShowLocationModal(false)}
+              style={{
+                width: '100%', marginTop: 16, padding: '12px',
+                backgroundColor: '#1A1A1A', color: 'white', border: 'none',
+                borderRadius: 10, fontWeight: 800, fontSize: 13, cursor: 'pointer',
+                fontFamily: 'Inter, sans-serif',
+              }}
+            >
+              Confirm Location
+            </button>
           </div>
         </div>
-      </section>
+      )}
 
       <Footer />
     </div>
   )
+}
+
+const arrowBtn = {
+  width: 32, height: 32, borderRadius: '50%',
+  border: '1px solid #E4DDD3', backgroundColor: 'white',
+  color: '#1D1D1D', display: 'flex', alignItems: 'center',
+  justifyContent: 'center', cursor: 'pointer', padding: 0,
 }

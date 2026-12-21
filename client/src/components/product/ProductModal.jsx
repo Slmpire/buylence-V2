@@ -1,8 +1,10 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { X, MapPin, Store, Check, Minus, Plus, ShoppingBag, ShieldCheck, ArrowLeft } from 'lucide-react'
+import { X, MapPin, Store, Check, Minus, Plus, ShoppingBag, ShieldCheck, ArrowLeft, Zap } from 'lucide-react'
 import useCartStore from '../../store/cartStore'
+import useAuthStore from '../../store/authStore'
 import { useIsMobile } from '../../hooks/useWindowSize'
+import { getUnitLabel } from '../../lib/pricing'
 import UnitPicker from './UnitPicker'
 import DealCountdown from './DealCountdown'
 
@@ -63,49 +65,69 @@ function Stepper({ quantity, setQuantity, max, disabled, compact }) {
   )
 }
 
-function AddButton({ isAdded, isOutOfStock, total, onClick, compact }) {
+function ActionButtons({ isAdded, isOutOfStock, total, onAdd, onBuyNow, compact }) {
   return (
-    <button
-      onClick={onClick}
-      disabled={isOutOfStock}
-      style={{
-        flex: 1,
-        padding: compact ? '12px 14px' : '13px 20px',
-        backgroundColor: isAdded ? '#16A34A' : isOutOfStock ? '#DCD6CD' : '#1D1D1D',
-        color: 'white', border: 'none',
-        borderRadius: compact ? 8 : 10,
-        fontWeight: 800, fontSize: compact ? 12 : 13,
-        letterSpacing: '0.03em',
-        cursor: isOutOfStock ? 'not-allowed' : 'pointer',
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-        gap: compact ? 6 : 8,
-        transition: 'all 0.2s', fontFamily: 'Inter, sans-serif',
-      }}
-      onMouseEnter={e => {
-        if (!isAdded && !isOutOfStock) e.currentTarget.style.backgroundColor = '#BE864B'
-      }}
-      onMouseLeave={e => {
-        if (!isAdded && !isOutOfStock) e.currentTarget.style.backgroundColor = '#1D1D1D'
-      }}
-    >
-      {isAdded ? (
-        <><Check size={compact ? 16 : 18} /> {compact ? 'ADDED' : 'ADDED TO CART'}</>
-      ) : isOutOfStock ? (
-        'OUT OF STOCK'
-      ) : (
-        <><ShoppingBag size={compact ? 15 : 16} /> {compact ? 'ADD' : 'ADD TO CART'} — ₦{total.toLocaleString()}</>
+    <div style={{ display: 'flex', flex: 1, gap: 8 }}>
+      <button
+        type="button"
+        onClick={onAdd}
+        disabled={isOutOfStock}
+        style={{
+          flex: 1,
+          padding: compact ? '11px 10px' : '12px 14px',
+          backgroundColor: isAdded ? '#16A34A' : isOutOfStock ? '#DCD6CD' : '#1D1D1D',
+          color: 'white', border: 'none',
+          borderRadius: compact ? 8 : 10,
+          fontWeight: 800, fontSize: compact ? 11 : 12.5,
+          letterSpacing: '0.03em',
+          cursor: isOutOfStock ? 'not-allowed' : 'pointer',
+          display: 'flex', alignItems: 'center', justifyContent: 'center',
+          gap: 6, transition: 'all 0.2s', fontFamily: 'Inter, sans-serif',
+        }}
+      >
+        {isAdded ? (
+          <><Check size={15} /> ADDED</>
+        ) : isOutOfStock ? (
+          'OUT OF STOCK'
+        ) : (
+          <><ShoppingBag size={14} /> {compact ? 'CART' : 'ADD TO CART'}</>
+        )}
+      </button>
+
+      {!isOutOfStock && (
+        <button
+          type="button"
+          onClick={onBuyNow}
+          style={{
+            flex: 1.15,
+            padding: compact ? '11px 10px' : '12px 16px',
+            backgroundColor: '#BE6B1A',
+            color: 'white', border: 'none',
+            borderRadius: compact ? 8 : 10,
+            fontWeight: 800, fontSize: compact ? 11 : 12.5,
+            letterSpacing: '0.03em',
+            cursor: 'pointer',
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            gap: 5, transition: 'all 0.2s', fontFamily: 'Inter, sans-serif',
+          }}
+        >
+          <Zap size={14} fill="currentColor" />
+          BUY NOW · ₦{total.toLocaleString()}
+        </button>
       )}
-    </button>
+    </div>
   )
 }
 
 // onBack        : shows a "← All sellers" button (used when coming from the sellers list)
-// deliveryNote  : one line under the store name, e.g. "📍 1.2 km from Awo Hall · 🚚 Delivery ₦300"
+// deliveryNote  : one line under the store name
 // initialUnitKey: lowercase option name to pre-select (e.g. "carton")
 export default function ProductModal({ product, isOpen, onClose, onBack, deliveryNote, initialUnitKey }) {
   const navigate = useNavigate()
   const isMobile = useIsMobile()
   const addItem = useCartStore(s => s.addItem)
+  const setBuyNowItem = useCartStore(s => s.setBuyNowItem)
+  const isLoggedIn = useAuthStore(s => s.isLoggedIn)
 
   const [selectedImgIdx, setSelectedImgIdx] = useState(0)
   const [selectedUnitId, setSelectedUnitId] = useState(null)
@@ -194,6 +216,19 @@ export default function ProductModal({ product, isOpen, onClose, onBack, deliver
     setIsAdded(true)
     setTimeout(() => setIsAdded(false), 1500)
   }
+
+  function handleBuyNow() {
+    if (isOutOfStock) return
+    setBuyNowItem(product, quantity, unit)
+    onClose()
+    if (!isLoggedIn) {
+      navigate('/login?redirect=' + encodeURIComponent('/checkout?mode=buynow'))
+      return
+    }
+    navigate('/checkout?mode=buynow')
+  }
+
+  const unitDisplay = getUnitLabel(product, unit)
 
   function handleVendorClick(e) {
     e.stopPropagation()
@@ -430,10 +465,13 @@ export default function ProductModal({ product, isOpen, onClose, onBack, deliver
               marginBottom: 16, gap: 10,
             }}>
               <div>
-                <p style={label}>PRICE{unit ? ` PER ${unit.label.toUpperCase()}` : ''}</p>
+                <p style={label}>PRICE PER {unitDisplay.toUpperCase()}</p>
                 <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
                   <span style={{ fontSize: isMobile ? 20 : 24, fontWeight: 900, color: onDeal ? '#C2410C' : '#BE864B' }}>
                     ₦{price.toLocaleString()}
+                  </span>
+                  <span style={{ fontSize: 12, color: '#7F766B', fontWeight: 600 }}>
+                    / {unitDisplay.toLowerCase()}
                   </span>
                   {comparePrice && comparePrice > price && (
                     <span style={{ fontSize: 13, color: '#9C9488', textDecoration: 'line-through' }}>
@@ -441,6 +479,11 @@ export default function ProductModal({ product, isOpen, onClose, onBack, deliver
                     </span>
                   )}
                 </div>
+                {comparePrice && comparePrice > price && (
+                  <p style={{ fontSize: 11, color: '#16A34A', fontWeight: 700, margin: '3px 0 0' }}>
+                    Save ₦{(comparePrice - price).toLocaleString()} per {unitDisplay.toLowerCase()}
+                  </p>
+                )}
                 {onDeal && unit.dealEndsAt && (
                   <div style={{ marginTop: 6 }}>
                     <DealCountdown endsAt={unit.dealEndsAt} />
@@ -465,7 +508,7 @@ export default function ProductModal({ product, isOpen, onClose, onBack, deliver
                     backgroundColor: '#DCFCE7', padding: '4px 10px', borderRadius: 20,
                   }}>
                     <span style={{ width: 6, height: 6, borderRadius: '50%', backgroundColor: '#16A34A' }} />
-                    {stockCount} {unit ? unit.label.toLowerCase() : ''} available
+                    {stockCount} {unitDisplay.toLowerCase()}s available
                   </span>
                 )}
               </div>
@@ -486,10 +529,10 @@ export default function ProductModal({ product, isOpen, onClose, onBack, deliver
                         fontSize: 11, fontWeight: 600, color: '#5A5550',
                         backgroundColor: 'white', border: '1px solid #E5DFD5',
                         padding: '4px 10px', borderRadius: 20,
-                        display: 'flex', alignItems: 'center', gap: 4,
+                        display: 'inline-flex', alignItems: 'center', gap: 4,
                       }}
                     >
-                      📍 {place}
+                      <MapPin size={11} color="#BE864B" /> {place}
                     </span>
                   ))}
                 </div>
@@ -520,16 +563,16 @@ export default function ProductModal({ product, isOpen, onClose, onBack, deliver
             {/* Desktop actions */}
             {!isMobile && (
               <div style={{
-                display: 'flex', gap: 12, alignItems: 'center',
+                display: 'flex', gap: 10, alignItems: 'center',
                 paddingTop: 14, borderTop: '1px solid #E5DFD5', marginTop: 'auto',
               }}>
                 <Stepper
                   quantity={quantity} setQuantity={setQuantity}
                   max={stockCount} disabled={isOutOfStock}
                 />
-                <AddButton
+                <ActionButtons
                   isAdded={isAdded} isOutOfStock={isOutOfStock}
-                  total={totalPrice} onClick={handleAddToCart}
+                  total={totalPrice} onAdd={handleAddToCart} onBuyNow={handleBuyNow}
                 />
               </div>
             )}
@@ -539,18 +582,18 @@ export default function ProductModal({ product, isOpen, onClose, onBack, deliver
         {/* Mobile sticky bottom bar */}
         {isMobile && (
           <div style={{
-            padding: '12px 16px 20px', backgroundColor: 'white',
+            padding: '12px 14px 18px', backgroundColor: 'white',
             borderTop: '1px solid #E5DFD5',
-            display: 'flex', gap: 10, alignItems: 'center',
+            display: 'flex', gap: 8, alignItems: 'center',
             boxShadow: '0 -4px 16px rgba(0,0,0,0.05)', flexShrink: 0,
           }}>
             <Stepper
               quantity={quantity} setQuantity={setQuantity}
               max={stockCount} disabled={isOutOfStock} compact
             />
-            <AddButton
+            <ActionButtons
               isAdded={isAdded} isOutOfStock={isOutOfStock}
-              total={totalPrice} onClick={handleAddToCart} compact
+              total={totalPrice} onAdd={handleAddToCart} onBuyNow={handleBuyNow} compact
             />
           </div>
         )}

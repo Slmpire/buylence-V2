@@ -2,6 +2,7 @@ const express = require('express')
 const crypto = require('crypto')
 const router = express.Router()
 const authenticate = require('../middleware/auth')
+const requireRole = require('../middleware/requireRole')
 const asyncHandler = require('express-async-handler')
 const prisma = require('../utils/prisma')
 const { initializePayment, verifyPayment } = require('../services/paystack.service')
@@ -368,6 +369,120 @@ router.post('/opay/callback', asyncHandler(async (req, res) => {
   }
 
   res.sendStatus(200)
+}))
+
+// ─────────────────────────────────────────────────────
+// FREE BANK TRANSFER (ESCROW) — zero gateway fees to get started
+// ─────────────────────────────────────────────────────
+
+// GET /api/payments/bank-details — Public escrow bank account info for buyers
+router.get('/bank-details', asyncHandler(async (req, res) => {
+  res.json({
+    bankName: process.env.ESCROW_BANK_NAME || 'OPay / Kuda Bank (Buylence Escrow)',
+    accountNumber: process.env.ESCROW_ACCOUNT_NUMBER || 'Configure ESCROW_ACCOUNT_NUMBER in server .env',
+    accountName: process.env.ESCROW_ACCOUNT_NAME || 'Buylence Campus Escrow',
+    instructions: 'Transfer the exact order total and use your Order ID as the transfer narration/reference, then tap "I Have Sent the Transfer". Confirmation is sent in-app and by email.',
+  })
+}))
+
+// POST /api/payments/bank-transfer/submit — Buyer notifies Buylence they made a bank transfer
+router.post('/bank-transfer/submit', authenticate, asyncHandler(async (req, res) => {
+  const { groupId, orderId, transferNote } = req.body
+  const target = await resolveTarget({ ...req, body: { groupId, orderId } })
+  if (target.error) return res.status(target.error[0]).json({ error: target.error[1] })
+  if (target.method !== 'BANK_TRANSFER') {
+    return res.status(400).json({ error: 'This order is not set to Bank Transfer.' })
+  }
+
+  const note = String(transferNote || '').trim()
+  if (!note) {
+    return res.status(400).json({ error: 'Please enter the sender name or transfer reference.' })
+  }
+
+  const now = new Date()
+  if (target.kind === 'group') {
+    await prisma.$transaction([
+      prisma.paymentGroup.update({
+        where: { id: target.id },
+        data: { transferNote: note, transferSubmittedAt: now },
+      }),
+      prisma.order.updateMany({
+        where: { paymentGroupId: target.id },
+        data: { transferNote: note, transferSubmittedAt: now },
+      }),
+    ])
+  } else {
+    await prisma.order.update({
+      where: { id: target.id },
+      data: { transferNote: note, transferSubmittedAt: now },
+    })
+  }
+
+  // Notify admins (in-app + email) to confirm the transfer quickly
+  const admins = await prisma.user.findMany({ where: { role: 'ADMIN' }, select: { id: true } })
+  await Promise.all(admins.map(a =>
+    notifyUser(a.id, {
+      title: `Bank Transfer Submitted (${target.label})`,
+      message: `${req.user.fullName} submitted a ₦${Number(target.amount).toLocaleString()} bank transfer (Ref/Sender: "${note}"). Verify and confirm in Admin → Orders.`,
+      type: 'PAYMENT',
+      link: '/admin/dashboard',
+      category: 'orderUpdates',
+    }).catch(() => {})
+  ))
+
+  notifyUser(req.user.id, {
+    title: `Transfer Received for Review (${target.label})`,
+    message: `We received your transfer details ("${note}") for ₦${Number(target.amount).toLocaleString()}. Once verified, your payment moves into Escrow and the vendor starts preparing your order.`,
+    type: 'PAYMENT',
+    link: target.kind === 'group' ? '/orders' : `/orders/${target.id}`,
+    category: 'orderUpdates',
+  }).catch(() => {})
+
+  res.json({
+    submitted: true,
+    message: 'Transfer details submitted! We will verify shortly and notify you in-app and by email.',
+  })
+}))
+
+// POST /api/payments/bank-transfer/confirm — Admin confirms bank transfer receipt -> HELD_IN_ESCROW
+router.post('/bank-transfer/confirm', authenticate, requireRole('ADMIN'), asyncHandler(async (req, res) => {
+  const { groupId, orderId } = req.body
+
+  if (groupId) {
+    const group = await prisma.paymentGroup.findUnique({ where: { id: groupId } })
+    if (!group) return res.status(404).json({ error: 'Payment group not found.' })
+    const result = await settleGroup(group.id, {
+      status: 'success',
+      currency: 'NGN',
+      amount: toKobo(group.total),
+    })
+    if (!result.ok) return res.status(400).json({ error: result.reason })
+    return res.json({ message: 'Bank transfer confirmed. Funds held in escrow and vendors notified.' })
+  }
+
+  if (orderId) {
+    const order = await prisma.order.findUnique({ where: { id: orderId } })
+    if (!order) return res.status(404).json({ error: 'Order not found.' })
+    if (order.paymentGroupId) {
+      const group = await prisma.paymentGroup.findUnique({ where: { id: order.paymentGroupId } })
+      const result = await settleGroup(group.id, {
+        status: 'success',
+        currency: 'NGN',
+        amount: toKobo(group.total),
+      })
+      if (!result.ok) return res.status(400).json({ error: result.reason })
+      return res.json({ message: 'Bank transfer confirmed for checkout group. Funds held in escrow and vendors notified.' })
+    }
+    const result = await settleOrder(order, {
+      status: 'success',
+      currency: 'NGN',
+      amount: toKobo(order.total),
+    })
+    if (!result.ok) return res.status(400).json({ error: result.reason })
+    return res.json({ message: 'Bank transfer confirmed. Funds held in escrow and vendor notified.' })
+  }
+
+  return res.status(400).json({ error: 'groupId or orderId is required.' })
 }))
 
 module.exports = router

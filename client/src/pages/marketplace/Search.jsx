@@ -5,9 +5,11 @@ import useCartStore from '../../store/cartStore'
 import { useIsMobile } from '../../hooks/useWindowSize'
 import api from '../../lib/axios'
 import ProductCard from '../../components/product/ProductCard'
+import { getEffectivePrice, matchesPriceFilter } from '../../lib/pricing'
+import { PRODUCT_CATEGORIES } from '../../constants/productOptions'
 
-const CATEGORIES = ['Grains & Cereals', 'Proteins & Meat', 'Tubers & Roots', 'Snacks & Beverages', 'Oils & Spices', 'Bread & Bakery', 'Beverages & Drinks']
-const HALLS = ['Awo Hall', 'Moremi Hall', 'Fajuyi Hall', 'ETF Hall', 'Angola Hall', 'Mozambique Hall']
+const CATEGORIES = PRODUCT_CATEGORIES.slice(0, 12)
+const HALLS = ['Awo Hall', 'Moremi Hall', 'Fajuyi Hall', 'ETF Hall', 'Angola Hall', 'Mozambique Hall', 'Mayfair']
 const SORT_OPTIONS = ['Most Relevant', 'Price: Low to High', 'Price: High to Low']
 
 export default function Search() {
@@ -36,26 +38,32 @@ export default function Search() {
     if (!query.trim()) { setResults([]); setTotal(0); return }
     const timeout = setTimeout(() => {
       setLoading(true)
+      const sortParam = sort === 'Price: Low to High'
+        ? 'price_asc'
+        : sort === 'Price: High to Low'
+          ? 'price_desc'
+          : 'newest'
       api.get('/products', {
         params: {
           search: query.trim(),
-          ...(selectedCategories.length === 1 && { category: selectedCategories[0] }),
-          ...(selectedHalls.length === 1 && { hall: selectedHalls[0] }),
+          sort: sortParam,
+          ...(selectedCategories.length > 0 && { category: selectedCategories.join(',') }),
+          ...(selectedHalls.length > 0 && { hall: selectedHalls.join(',') }),
           ...(priceMin !== '' && { priceMin }),
           ...(priceMax !== '' && { priceMax }),
-          limit: 30,
+          limit: 40,
         }
       })
         .then(res => {
-          let products = res.data.products || []
-          if (sort === 'Price: Low to High') products.sort((a, b) => a.price - b.price)
-          if (sort === 'Price: High to Low') products.sort((a, b) => b.price - a.price)
+          let products = (res.data.products || []).filter(p => matchesPriceFilter(p, priceMin, priceMax))
+          if (sort === 'Price: Low to High') products.sort((a, b) => getEffectivePrice(a) - getEffectivePrice(b))
+          if (sort === 'Price: High to Low') products.sort((a, b) => getEffectivePrice(b) - getEffectivePrice(a))
           setResults(products)
           setTotal(res.data.total !== undefined ? res.data.total : products.length)
         })
         .catch(err => console.error(err))
         .finally(() => setLoading(false))
-    }, 300)
+    }, 280)
     return () => clearTimeout(timeout)
   }, [query, selectedCategories, selectedHalls, priceMin, priceMax, sort])
 

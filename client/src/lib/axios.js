@@ -35,8 +35,12 @@ api.interceptors.response.use(
   err => {
     if (err.config?._tracked) useLoadingStore.getState().stop()
     if (err.response?.status === 401) {
-      auth.signOut()
-      window.location.href = '/login'
+      const path = window.location.pathname
+      const onAuthPage = path === '/login' || path === '/signup'
+      if (!onAuthPage) {
+        auth.signOut()
+        window.location.href = '/login'
+      }
     }
     return Promise.reject(err)
   }

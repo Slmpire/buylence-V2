@@ -3,14 +3,15 @@ import { Link, useNavigate } from 'react-router-dom'
 import {
   Users, ShoppingBag, Store, Truck, DollarSign,
   CheckCircle, XCircle, ToggleLeft, ToggleRight,
-  Plus, LogOut, Menu, X,
+  Plus, LogOut, Menu, X, MapPin, Package,
 } from 'lucide-react'
 import useAuthStore from '../../store/authStore'
 import { useIsMobile } from '../../hooks/useWindowSize'
 import api from '../../lib/axios'
 import { PageLoader } from '../../components/common/GlobalLoader'
+import { toast } from '../../store/toastStore'
 
-const TABS = ['Overview', 'Vendors', 'Riders', 'Orders', 'Users']
+const TABS = ['Overview', 'Vendors', 'Riders', 'Pickup Hubs', 'Orders', 'Users']
 
 const STATUS_BADGE = {
   PLACED: { label: 'Placed', color: '#D97706', bg: '#FFFBEB' },
@@ -18,6 +19,7 @@ const STATUS_BADGE = {
   READY_FOR_PICKUP: { label: 'Ready', color: '#C2410C', bg: '#FFF7ED' },
   ASSIGNED_TO_RIDER: { label: 'In Transit', color: '#7C3AED', bg: '#F5F3FF' },
   PICKED_UP: { label: 'In Transit', color: '#7C3AED', bg: '#F5F3FF' },
+  AT_PICKUP_POINT: { label: 'At Pickup Hub', color: '#16A34A', bg: '#F0FDF4' },
   DELIVERED_BY_RIDER: { label: 'Delivered', color: '#16A34A', bg: '#F0FDF4' },
   CONFIRMED_BY_BUYER: { label: 'Completed', color: '#16A34A', bg: '#F0FDF4' },
   CANCELLED: { label: 'Cancelled', color: '#DC2626', bg: '#FEF2F2' },
@@ -27,6 +29,7 @@ const ROLE_BADGE = {
   BUYER: { label: 'Buyer', color: '#2563EB', bg: '#EFF6FF' },
   VENDOR: { label: 'Vendor', color: '#D97706', bg: '#FFFBEB' },
   RIDER: { label: 'Rider', color: '#7C3AED', bg: '#F5F3FF' },
+  PICKUP_MANAGER: { label: 'Pickup Manager', color: '#16A34A', bg: '#F0FDF4' },
   ADMIN: { label: 'Admin', color: '#DC2626', bg: '#FEF2F2' },
 }
 
@@ -42,9 +45,17 @@ export default function AdminDashboard() {
   const [stats, setStats] = useState(null)
   const [vendors, setVendors] = useState([])
   const [riders, setRiders] = useState([])
+  const [pickupPoints, setPickupPoints] = useState([])
+  const [pickupManagers, setPickupManagers] = useState([])
   const [orders, setOrders] = useState([])
   const [users, setUsers] = useState([])
   const [loading, setLoading] = useState(true)
+
+  // Pickup manager form
+  const [showPmForm, setShowPmForm] = useState(false)
+  const [pmForm, setPmForm] = useState({ email: '', fullName: '', phone: '', pickupPointId: '' })
+  const [pmSaving, setPmSaving] = useState(false)
+  const [confirmingOrderId, setConfirmingOrderId] = useState(null)
 
   // Rider form
   const [showRiderForm, setShowRiderForm] = useState(false)
@@ -59,22 +70,30 @@ export default function AdminDashboard() {
   async function fetchAll() {
     setLoading(true)
     try {
-      const [vendorsRes, ridersRes, ordersRes, usersRes] = await Promise.all([
+      const [vendorsRes, ridersRes, ordersRes, usersRes, pickupRes] = await Promise.all([
         api.get('/vendors'),
         api.get('/riders'),
         api.get('/orders/admin/all').catch(() => ({ data: { orders: [] } })),
         api.get('/auth/users').catch(() => ({ data: { users: [] } })),
+        api.get('/pickup-points/admin/all').catch(() => ({ data: { pickupPoints: [], managers: [] } })),
       ])
 
       const vendorList = vendorsRes.data.vendors || []
       const riderList = ridersRes.data.riders || []
       const orderList = ordersRes.data.orders || []
       const userList = usersRes.data.users || []
+      const hubList = pickupRes.data.pickupPoints || []
+      const pmList = pickupRes.data.managers || []
 
       setVendors(vendorList)
       setRiders(riderList)
       setOrders(orderList)
       setUsers(userList)
+      setPickupPoints(hubList)
+      setPickupManagers(pmList)
+      if (hubList.length > 0 && !pmForm.pickupPointId) {
+        setPmForm(p => ({ ...p, pickupPointId: hubList[0].id }))
+      }
 
       // Compute stats
       const totalRevenue = orderList
@@ -141,6 +160,40 @@ export default function AdminDashboard() {
       setRiders(prev => prev.filter(r => r.id !== riderId))
     } catch (err) {
       alert(err.response?.data?.error || 'Failed to remove rider.')
+    }
+  }
+
+  async function addPickupManager() {
+    if (!pmForm.email || !pmForm.pickupPointId) {
+      return toast.error('Email and Pickup Point are required.')
+    }
+    setPmSaving(true)
+    try {
+      const res = await api.post('/pickup-points/managers', pmForm)
+      toast.success(res.data.message || 'Pickup manager assigned.')
+      setShowPmForm(false)
+      setPmForm({ email: '', fullName: '', phone: '', pickupPointId: pickupPoints[0]?.id || '' })
+      await fetchAll()
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Failed to assign pickup manager.')
+    } finally {
+      setPmSaving(false)
+    }
+  }
+
+  async function confirmBankTransfer(order) {
+    setConfirmingOrderId(order.id)
+    try {
+      const res = await api.post('/payments/bank-transfer/confirm', {
+        orderId: order.id,
+        groupId: order.paymentGroup?.id || undefined,
+      })
+      toast.success(res.data.message || 'Transfer confirmed into Escrow!')
+      await fetchAll()
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Could not confirm transfer.')
+    } finally {
+      setConfirmingOrderId(null)
     }
   }
 
@@ -594,6 +647,159 @@ export default function AdminDashboard() {
           </div>
         )}
 
+        {/* ── PICKUP HUBS & MANAGERS ── */}
+        {activeTab === 'Pickup Hubs' && (
+          <div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 20 }}>
+              <div>
+                <h1 style={{ fontSize: 22, fontWeight: 900, margin: '0 0 3px', color: '#1D1D1D' }}>
+                  Central Pickup Hubs &amp; Managers
+                </h1>
+                <p style={{ fontSize: 12, color: '#7F766B', margin: 0 }}>
+                  Bulk Delivery batch hubs (8am, 12pm, 3pm, 6pm) across OAU Campus &amp; Mayfair.
+                </p>
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <Link
+                  to="/pickup-manager/dashboard"
+                  style={{
+                    display: 'inline-flex', alignItems: 'center', gap: 6,
+                    padding: '10px 14px', borderRadius: 8, border: '1px solid #16A34A',
+                    color: '#166534', backgroundColor: '#F0FDF4',
+                    fontWeight: 700, fontSize: 12, textDecoration: 'none',
+                  }}
+                >
+                  <Package size={14} /> Open Hub Verification Console
+                </Link>
+                <button
+                  onClick={() => setShowPmForm(o => !o)}
+                  style={{
+                    display: 'flex', alignItems: 'center', gap: 6,
+                    padding: '10px 16px', backgroundColor: '#1A1A1A',
+                    color: 'white', border: 'none', borderRadius: 8,
+                    fontWeight: 700, fontSize: 12, cursor: 'pointer', fontFamily: 'Inter, sans-serif',
+                  }}
+                >
+                  <Plus size={14} /> Assign Pickup Manager
+                </button>
+              </div>
+            </div>
+
+            {showPmForm && (
+              <div style={{ ...cardStyle, marginBottom: 20 }}>
+                <h3 style={{ fontSize: 14, fontWeight: 800, margin: '0 0 12px' }}>Assign Pickup Manager to a Hub</h3>
+                <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: 12, marginBottom: 14 }}>
+                  <div>
+                    <label style={{ fontSize: 10, fontWeight: 700, color: '#9C9488', display: 'block', marginBottom: 5 }}>USER EMAIL</label>
+                    <input
+                      value={pmForm.email}
+                      onChange={e => setPmForm(p => ({ ...p, email: e.target.value }))}
+                      placeholder="manager@email.com (existing or new user)"
+                      style={inp}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 10, fontWeight: 700, color: '#9C9488', display: 'block', marginBottom: 5 }}>ASSIGNED PICKUP HUB</label>
+                    <select
+                      value={pmForm.pickupPointId}
+                      onChange={e => setPmForm(p => ({ ...p, pickupPointId: e.target.value }))}
+                      style={{ ...inp, cursor: 'pointer' }}
+                    >
+                      {pickupPoints.map(pt => (
+                        <option key={pt.id} value={pt.id}>{pt.name} ({pt.zone})</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 10, fontWeight: 700, color: '#9C9488', display: 'block', marginBottom: 5 }}>FULL NAME (IF NEW USER)</label>
+                    <input
+                      value={pmForm.fullName}
+                      onChange={e => setPmForm(p => ({ ...p, fullName: e.target.value }))}
+                      placeholder="Full name"
+                      style={inp}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 10, fontWeight: 700, color: '#9C9488', display: 'block', marginBottom: 5 }}>PHONE</label>
+                    <input
+                      value={pmForm.phone}
+                      onChange={e => setPmForm(p => ({ ...p, phone: e.target.value }))}
+                      placeholder="08012345678"
+                      style={inp}
+                    />
+                  </div>
+                </div>
+                <button
+                  onClick={addPickupManager}
+                  disabled={pmSaving}
+                  style={{
+                    padding: '10px 20px', borderRadius: 8, border: 'none',
+                    backgroundColor: '#16A34A', color: 'white', fontWeight: 700, fontSize: 12, cursor: 'pointer',
+                  }}
+                >
+                  {pmSaving ? 'Assigning…' : 'Save Pickup Manager'}
+                </button>
+              </div>
+            )}
+
+            <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: 16 }}>
+              <div style={{ ...cardStyle, padding: 0, overflow: 'hidden' }}>
+                <div style={{ padding: '12px 18px', backgroundColor: '#F7F4EF', borderBottom: '1px solid rgba(0,0,0,0.06)', fontWeight: 800, fontSize: 12 }}>
+                  Pickup Hubs ({pickupPoints.length})
+                </div>
+                {pickupPoints.map((pt, idx) => (
+                  <div key={pt.id} style={{
+                    padding: '13px 18px',
+                    borderBottom: idx < pickupPoints.length - 1 ? '1px solid rgba(0,0,0,0.05)' : 'none',
+                    display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10,
+                  }}>
+                    <div>
+                      <p style={{ fontSize: 13, fontWeight: 800, margin: '0 0 2px', display: 'flex', alignItems: 'center', gap: 5 }}>
+                        <MapPin size={13} color="#BE6B1A" /> {pt.name}
+                      </p>
+                      <p style={{ fontSize: 11, color: '#7F766B', margin: 0 }}>{pt.address}</p>
+                    </div>
+                    <span style={{ fontSize: 12, fontWeight: 800, color: '#16A34A' }}>₦{pt.bulkFee}</span>
+                  </div>
+                ))}
+              </div>
+
+              <div style={{ ...cardStyle, padding: 0, overflow: 'hidden' }}>
+                <div style={{ padding: '12px 18px', backgroundColor: '#F7F4EF', borderBottom: '1px solid rgba(0,0,0,0.06)', fontWeight: 800, fontSize: 12 }}>
+                  Assigned Pickup Managers ({pickupManagers.length})
+                </div>
+                {pickupManagers.length === 0 ? (
+                  <p style={{ padding: '24px 18px', fontSize: 13, color: '#9C9488', margin: 0 }}>
+                    No pickup managers assigned yet. Click "Assign Pickup Manager" above to station a manager at each hub.
+                  </p>
+                ) : (
+                  pickupManagers.map((pm, idx) => (
+                    <div key={pm.id} style={{
+                      padding: '13px 18px',
+                      borderBottom: idx < pickupManagers.length - 1 ? '1px solid rgba(0,0,0,0.05)' : 'none',
+                      display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10,
+                    }}>
+                      <div>
+                        <p style={{ fontSize: 13, fontWeight: 800, margin: '0 0 2px' }}>{pm.user?.fullName}</p>
+                        <p style={{ fontSize: 11, color: '#7F766B', margin: 0 }}>
+                          {pm.user?.email} · <strong>{pm.pickupPoint?.name}</strong>
+                        </p>
+                      </div>
+                      <span style={{
+                        fontSize: 10, fontWeight: 800, padding: '3px 8px', borderRadius: 6,
+                        backgroundColor: pm.isActive ? '#F0FDF4' : '#FEF2F2',
+                        color: pm.isActive ? '#16A34A' : '#DC2626',
+                      }}>
+                        {pm.totalHandovers} handovers
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* ── ORDERS ── */}
         {activeTab === 'Orders' && (
           <div>
@@ -641,21 +847,43 @@ export default function AdminDashboard() {
                         <p style={{ fontSize: 12, fontWeight: 800, color: '#BE864B', margin: '0 0 2px' }}>
                           {order.orderNumber}
                         </p>
-                        <p style={{ fontSize: 10, color: '#9C9488', margin: 0 }}>{date}</p>
+                        <p style={{ fontSize: 10, color: '#9C9488', margin: 0 }}>
+                          {date} · {order.deliveryType === 'BULK' ? 'BULK HUB' : 'INSTANT'}
+                        </p>
                       </div>
                       <p style={{ fontSize: 12, color: '#7F766B', margin: 0 }}>
-                        {order.vendor?.storeName || '—'} → {order.deliveryHall}
+                        {order.vendor?.storeName || '—'} → {order.pickupPointName || order.deliveryHall}
+                        {order.paymentMethod === 'BANK_TRANSFER' && order.transferNote && (
+                          <span style={{ display: 'block', fontSize: 10, color: '#1D4ED8', fontWeight: 700 }}>
+                            Transfer ref: {order.transferNote}
+                          </span>
+                        )}
                       </p>
                       <p style={{ fontSize: 13, fontWeight: 700, color: '#1D1D1D', margin: 0 }}>
                         ₦{order.total?.toLocaleString()}
                       </p>
-                      <span style={{
-                        fontSize: 9, fontWeight: 800, padding: '2px 7px', borderRadius: 4,
-                        backgroundColor: order.paymentStatus === 'RELEASED' ? '#F0FDF4' : '#F7F4EF',
-                        color: order.paymentStatus === 'RELEASED' ? '#16A34A' : '#9C9488',
-                      }}>
-                        {order.paymentStatus?.replace('_', ' ') || '—'}
-                      </span>
+                      {order.paymentMethod === 'BANK_TRANSFER' && order.paymentStatus === 'PENDING' && order.status !== 'CANCELLED' ? (
+                        <button
+                          type="button"
+                          onClick={e => { e.stopPropagation(); confirmBankTransfer(order) }}
+                          disabled={confirmingOrderId === order.id}
+                          style={{
+                            padding: '5px 8px', borderRadius: 6, border: 'none',
+                            backgroundColor: '#16A34A', color: 'white',
+                            fontSize: 10, fontWeight: 800, cursor: 'pointer',
+                          }}
+                        >
+                          {confirmingOrderId === order.id ? '…' : 'Confirm Paid'}
+                        </button>
+                      ) : (
+                        <span style={{
+                          fontSize: 9, fontWeight: 800, padding: '2px 7px', borderRadius: 4,
+                          backgroundColor: order.paymentStatus === 'RELEASED' ? '#F0FDF4' : '#F7F4EF',
+                          color: order.paymentStatus === 'RELEASED' ? '#16A34A' : '#9C9488',
+                        }}>
+                          {order.paymentStatus?.replace('_', ' ') || '—'}
+                        </span>
+                      )}
                       <span style={{
                         fontSize: 9, fontWeight: 800, padding: '2px 7px', borderRadius: 4,
                         backgroundColor: st.bg, color: st.color,

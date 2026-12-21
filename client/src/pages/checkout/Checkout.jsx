@@ -1,44 +1,51 @@
-import { useState, useEffect } from 'react'
-import { useNavigate, Link, Navigate } from 'react-router-dom'
+import { useState, useEffect, useMemo } from 'react'
+import { useNavigate, Link, Navigate, useSearchParams } from 'react-router-dom'
 import {
   ShoppingCart, User, ShieldCheck, AlertCircle, ArrowLeft, Clock,
-  Plus, Minus, Trash2, Bookmark, Store,
+  Plus, Minus, Trash2, Bookmark, Store, MapPin, Zap, Package,
+  Crosshair, Building2, CreditCard, CheckCircle2, Mail,
 } from 'lucide-react'
 import useCartStore from '../../store/cartStore'
 import useAuthStore from '../../store/authStore'
 import useDeliveryLocation from '../../store/deliveryLocationStore'
+import useLocations from '../../hooks/useLocations'
 import { groupByStore } from '../../lib/cartGroups'
+import { getUnitLabel } from '../../lib/pricing'
+import {
+  DEFAULT_PICKUP_POINTS, getBulkSlots, rankPickupPoints, formatCutoffCountdown,
+} from '../../lib/deliveryPricing'
+import { formatDistance, getVerifiedCurrentLocation } from '../../lib/geo'
 import { useIsMobile } from '../../hooks/useWindowSize'
 import api from '../../lib/axios'
 import { toast } from '../../store/toastStore'
 import LocationPicker from '../../components/common/LocationPicker'
+import InteractiveMap from '../../components/common/InteractiveMap'
 
-// Keep this the same as UNPAID_ORDER_MINUTES on the server (default 30)
 const PAYMENT_WINDOW_MINUTES = 30
 
 const PAYMENT_OPTIONS = [
   {
     id: 'PAYSTACK',
     label: 'Pay with Paystack',
-    desc: 'Card, bank transfer or USSD. Held safely in escrow until you confirm delivery.',
-    badge: 'RECOMMENDED',
-    icon: '💳',
+    desc: 'Card, bank transfer or USSD. Instant automatic verification & escrow protection.',
+    badge: 'INSTANT',
+    Icon: CreditCard,
   },
   {
-    id: 'OPAY',
-    label: 'Pay with OPay',
-    desc: 'OPay wallet, card or bank transfer. Held safely in escrow until you confirm delivery.',
-    badge: null,
-    icon: '🟢',
+    id: 'BANK_TRANSFER',
+    label: 'Direct Bank Transfer (Free Escrow)',
+    desc: 'Zero gateway fees. Transfer to Buylence Escrow account and confirm with your order reference.',
+    badge: 'FREE · NO GATEWAY FEE',
+    Icon: Building2,
   },
 ]
 
 const METHOD_LABEL = {
-  PAYSTACK: '💳 Paystack',
-  OPAY: '🟢 OPay',
+  PAYSTACK: 'Paystack (Card / Transfer / USSD)',
+  BANK_TRANSFER: 'Direct Bank Transfer (Free Escrow)',
+  OPAY: 'OPay',
 }
 
-// What is wrong with a cart line, if anything
 function problemOf(item) {
   if (item.unavailable) return 'No longer available'
   if (typeof item.stock === 'number') {
@@ -54,19 +61,19 @@ function Section({ number, title, children }) {
       backgroundColor: 'white',
       border: '1px solid rgba(0,0,0,0.07)',
       borderRadius: 12, padding: '18px 18px 20px',
-      marginBottom: 12,
+      marginBottom: 14,
     }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16 }}>
         <div style={{
           width: 24, height: 24, borderRadius: '50%',
-          backgroundColor: '#BE864B',
+          backgroundColor: '#BE6B1A',
           display: 'flex', alignItems: 'center',
           justifyContent: 'center', color: 'white',
           fontSize: 11, fontWeight: 800, flexShrink: 0,
         }}>
           {number}
         </div>
-        <h2 style={{ fontSize: 12, fontWeight: 800, letterSpacing: '0.1em', margin: 0 }}>
+        <h2 style={{ fontSize: 12, fontWeight: 800, letterSpacing: '0.1em', margin: 0, color: '#1D1D1D' }}>
           {title}
         </h2>
       </div>
@@ -91,10 +98,11 @@ function ReviewCard({ title, onEdit, children }) {
           {title}
         </h3>
         <button
+          type="button"
           onClick={onEdit}
           style={{
             background: 'none', border: 'none',
-            fontSize: 11, color: '#BE864B',
+            fontSize: 11, color: '#BE6B1A',
             fontWeight: 700, cursor: 'pointer',
             letterSpacing: '0.06em', padding: 0,
             fontFamily: 'Inter, sans-serif',
@@ -119,8 +127,7 @@ function ReviewRow({ label, value }) {
   )
 }
 
-// Editable list of what is being bought, grouped by store (review step)
-function ItemsCard({ groups, onQty, onRemove, onSave }) {
+function ItemsCard({ groups, isBuyNow, onQty, onRemove, onSave }) {
   const count = groups.reduce((n, g) => n + g.items.length, 0)
 
   const round = {
@@ -131,7 +138,7 @@ function ItemsCard({ groups, onQty, onRemove, onSave }) {
   }
   const linkBtn = {
     background: 'none', border: 'none', padding: 0,
-    fontSize: 11, fontWeight: 700, color: '#BE864B',
+    fontSize: 11, fontWeight: 700, color: '#BE6B1A',
     cursor: 'pointer', fontFamily: 'Inter, sans-serif',
     display: 'inline-flex', alignItems: 'center', gap: 4,
   }
@@ -148,18 +155,16 @@ function ItemsCard({ groups, onQty, onRemove, onSave }) {
         alignItems: 'center', marginBottom: 12,
       }}>
         <h3 style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.1em', margin: 0, color: '#9C9488' }}>
-          YOUR ITEMS ({count})
+          {isBuyNow ? 'BUY NOW ITEM' : `YOUR ITEMS (${count})`}
         </h3>
         <Link to="/marketplace" style={{ ...linkBtn, textDecoration: 'none' }}>
-          + ADD MORE
+          + BROWSE MORE
         </Link>
       </div>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
         {groups.map(group => (
           <div key={group.vendorId}>
-
-            {/* Store */}
             <div style={{
               display: 'flex', justifyContent: 'space-between', alignItems: 'center',
               backgroundColor: '#F7F4EF', borderRadius: 8, padding: '7px 10px', marginBottom: 12,
@@ -168,7 +173,7 @@ function ItemsCard({ groups, onQty, onRemove, onSave }) {
                 display: 'inline-flex', alignItems: 'center', gap: 6,
                 fontSize: 12, fontWeight: 800, color: '#1D1D1D',
               }}>
-                <Store size={12} color="#BE864B" /> {group.storeName}
+                <Store size={12} color="#BE6B1A" /> {group.storeName}
               </span>
               <span style={{ fontSize: 11, color: '#7F766B', fontWeight: 600 }}>
                 Delivery ₦{group.deliveryFee.toLocaleString()}
@@ -179,6 +184,7 @@ function ItemsCard({ groups, onQty, onRemove, onSave }) {
               {group.items.map(item => {
                 const problem = problemOf(item)
                 const atMax = typeof item.stock === 'number' && item.qty >= item.stock
+                const unitName = getUnitLabel(item)
 
                 return (
                   <div key={item.key} style={{
@@ -186,7 +192,7 @@ function ItemsCard({ groups, onQty, onRemove, onSave }) {
                     paddingBottom: 14, borderBottom: '1px solid rgba(0,0,0,0.05)',
                   }}>
                     <div style={{
-                      width: 46, height: 46, borderRadius: 8, overflow: 'hidden',
+                      width: 48, height: 48, borderRadius: 8, overflow: 'hidden',
                       backgroundColor: '#F0EDE8', flexShrink: 0,
                     }}>
                       {(item.img || item.images?.[0]) && (
@@ -200,11 +206,11 @@ function ItemsCard({ groups, onQty, onRemove, onSave }) {
                     </div>
 
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <p style={{ fontSize: 13, fontWeight: 700, margin: '0 0 2px' }}>
-                        {item.name}{item.unitLabel ? ` (${item.unitLabel})` : ''}
+                      <p style={{ fontSize: 13, fontWeight: 700, margin: '0 0 2px', color: '#1D1D1D' }}>
+                        {item.name}
                       </p>
-                      <p style={{ fontSize: 11, color: '#9C9488', margin: '0 0 6px' }}>
-                        ₦{item.price.toLocaleString()} each
+                      <p style={{ fontSize: 11, color: '#7F766B', margin: '0 0 6px', fontWeight: 600 }}>
+                        ₦{item.price.toLocaleString()} / {unitName.toLowerCase()} · Qty {item.qty}
                         {item.priceWas && item.priceWas !== item.price && (
                           <span style={{ color: item.price < item.priceWas ? '#16A34A' : '#B45309', fontWeight: 700 }}>
                             {' '}· was ₦{item.priceWas.toLocaleString()}
@@ -216,17 +222,20 @@ function ItemsCard({ groups, onQty, onRemove, onSave }) {
                           {problem}
                         </p>
                       )}
-                      <button onClick={() => onSave(item.key)} style={linkBtn}>
-                        <Bookmark size={11} /> Save for later
-                      </button>
+                      {!isBuyNow && (
+                        <button type="button" onClick={() => onSave(item.key)} style={linkBtn}>
+                          <Bookmark size={11} /> Save for later
+                        </button>
+                      )}
                     </div>
 
                     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8 }}>
-                      <p style={{ fontSize: 13, fontWeight: 800, margin: 0 }}>
+                      <p style={{ fontSize: 13.5, fontWeight: 800, margin: 0, color: '#1D1D1D' }}>
                         ₦{(item.price * item.qty).toLocaleString()}
                       </p>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                         <button
+                          type="button"
                           onClick={() => onQty(item.key, item.qty - 1)}
                           aria-label="Decrease quantity"
                           style={{ ...round, cursor: 'pointer' }}
@@ -237,6 +246,7 @@ function ItemsCard({ groups, onQty, onRemove, onSave }) {
                           {item.qty}
                         </span>
                         <button
+                          type="button"
                           onClick={() => !atMax && onQty(item.key, item.qty + 1)}
                           disabled={atMax}
                           aria-label="Increase quantity"
@@ -244,13 +254,16 @@ function ItemsCard({ groups, onQty, onRemove, onSave }) {
                         >
                           <Plus size={11} />
                         </button>
-                        <button
-                          onClick={() => onRemove(item.key)}
-                          aria-label={`Remove ${item.name}`}
-                          style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#9C9488', display: 'flex', padding: 2 }}
-                        >
-                          <Trash2 size={14} />
-                        </button>
+                        {!isBuyNow && (
+                          <button
+                            type="button"
+                            onClick={() => onRemove(item.key)}
+                            aria-label={`Remove ${item.name}`}
+                            style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#9C9488', display: 'flex', padding: 2 }}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -265,34 +278,92 @@ function ItemsCard({ groups, onQty, onRemove, onSave }) {
 }
 
 export default function Checkout() {
-  const { items, updateQty, removeItem, saveForLater, refreshCart } = useCartStore()
+  const [searchParams] = useSearchParams()
+  const isBuyNow = searchParams.get('mode') === 'buynow'
+
+  const {
+    items: cartItems, buyNowItem,
+    updateQty, updateBuyNowQty, removeItem, saveForLater, refreshCart,
+  } = useCartStore()
   const { user } = useAuthStore()
+  const { locations } = useLocations()
+  const savedLocation = useDeliveryLocation(s => s.location)
+  const setDeliveryLoc = useDeliveryLocation(s => s.setLocation)
   const navigate = useNavigate()
   const isMobile = useIsMobile()
 
-  // The delivery location the buyer picked while browsing (if any)
-  const savedLocation = useDeliveryLocation.getState().location
+  const activeItems = useMemo(
+    () => (isBuyNow ? (buyNowItem ? [buyNowItem] : []) : cartItems),
+    [isBuyNow, buyNowItem, cartItems]
+  )
 
   const [form, setForm] = useState({
     fullName: user?.fullName || '',
     phone: user?.phone || '',
-    hall: savedLocation?.name || user?.hall || '', // the delivery location name (any place)
+    deliveryType: 'INSTANT', // 'INSTANT' | 'BULK'
+    hall: savedLocation?.name || user?.hall || '',
     latitude: savedLocation?.latitude ?? null,
     longitude: savedLocation?.longitude ?? null,
-    room: '',
+    room: user?.room || '',
+    pickupPointId: '',
+    pickupSlot: '',
     paymentMethod: 'PAYSTACK',
   })
+
+  const [pickupPoints, setPickupPoints] = useState(DEFAULT_PICKUP_POINTS)
+  const [bulkSlots, setBulkSlots] = useState(() => getBulkSlots())
+  const [quote, setQuote] = useState(null)
+  const [gpsBusy, setGpsBusy] = useState(false)
+  const [gpsMsg, setGpsMsg] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [step, setStep] = useState('form')
 
-  // Make sure the prices and stock on screen are today's
+  // Refresh cart stock/prices on mount
   useEffect(() => {
     refreshCart()
   }, [])
 
-  // If the buyer comes back with the browser Back button from the payment page,
-  // some browsers restore this page frozen on the "processing" screen. Reset it.
+  // Fetch central pickup points & open batch slots (sorted by buyer coords if known)
+  useEffect(() => {
+    const params = {}
+    if (form.latitude != null && form.longitude != null) {
+      params.lat = form.latitude
+      params.lng = form.longitude
+    }
+    api.get('/pickup-points', { params, silent: true })
+      .then(res => {
+        const pts = res.data.pickupPoints?.length ? res.data.pickupPoints : DEFAULT_PICKUP_POINTS
+        const slots = res.data.slots?.length ? res.data.slots : getBulkSlots()
+        setPickupPoints(pts)
+        setBulkSlots(slots)
+        setForm(prev => ({
+          ...prev,
+          pickupPointId: prev.pickupPointId && pts.some(p => p.id === prev.pickupPointId || p.code === prev.pickupPointId)
+            ? prev.pickupPointId
+            : (pts[0]?.id || pts[0]?.code || ''),
+          pickupSlot: prev.pickupSlot && slots.some(s => s.id === prev.pickupSlot)
+            ? prev.pickupSlot
+            : (slots[0]?.id || '12:00'),
+        }))
+      })
+      .catch(() => {
+        const ranked = rankPickupPoints(
+          DEFAULT_PICKUP_POINTS,
+          form.latitude != null ? { latitude: form.latitude, longitude: form.longitude } : null
+        )
+        const slots = getBulkSlots()
+        setPickupPoints(ranked)
+        setBulkSlots(slots)
+        setForm(prev => ({
+          ...prev,
+          pickupPointId: prev.pickupPointId || ranked[0]?.id || '',
+          pickupSlot: prev.pickupSlot || slots[0]?.id || '12:00',
+        }))
+      })
+  }, [form.latitude, form.longitude])
+
+  // Browser back-button cache safety
   useEffect(() => {
     const onShow = (e) => {
       if (e.persisted) {
@@ -304,11 +375,66 @@ export default function Checkout() {
     return () => window.removeEventListener('pageshow', onShow)
   }, [])
 
-  // One group per store; each store has its own delivery fee. The server works out the final charge.
-  const { groups, subtotal, delivery, total } = groupByStore(items)
+  const rankedPoints = useMemo(() => {
+    const coords = form.latitude != null && form.longitude != null
+      ? { latitude: form.latitude, longitude: form.longitude }
+      : null
+    return coords ? rankPickupPoints(pickupPoints, coords) : pickupPoints
+  }, [pickupPoints, form.latitude, form.longitude])
+
+  const closestPoint = rankedPoints[0] || null
+  const selectedPoint =
+    rankedPoints.find(p => p.id === form.pickupPointId || p.code === form.pickupPointId) ||
+    closestPoint
+  const selectedSlot = bulkSlots.find(s => s.id === form.pickupSlot) || bulkSlots[0]
+
+  const buyerLocationObj = useMemo(
+    () => ({ name: form.hall, latitude: form.latitude, longitude: form.longitude }),
+    [form.hall, form.latitude, form.longitude]
+  )
+
+  // Local immediate fee computation (mirrors server formula)
+  const instantPricing = useMemo(
+    () => groupByStore(activeItems, { deliveryType: 'INSTANT', buyerLocation: buyerLocationObj, locations }),
+    [activeItems, buyerLocationObj, locations]
+  )
+  const bulkPricing = useMemo(
+    () => groupByStore(activeItems, { deliveryType: 'BULK', buyerLocation: buyerLocationObj, pickupPoint: selectedPoint, locations }),
+    [activeItems, buyerLocationObj, selectedPoint, locations]
+  )
+
+  // Live server quote sync so fees are guaranteed 100% identical to server checkout
+  useEffect(() => {
+    if (activeItems.length === 0) return
+    const vendorIds = [...new Set(activeItems.map(i => i.vendorId || i.vendor?.id).filter(Boolean))]
+    const subtotalVal = activeItems.reduce((s, i) => s + i.price * i.qty, 0)
+    const timer = setTimeout(() => {
+      api.post('/locations/quote', {
+        vendorIds,
+        subtotal: subtotalVal,
+        deliveryHall: form.hall,
+        deliveryLat: form.latitude,
+        deliveryLng: form.longitude,
+        deliveryType: form.deliveryType,
+        pickupPointId: selectedPoint?.id || selectedPoint?.code || null,
+      }, { silent: true })
+        .then(res => setQuote(res.data))
+        .catch(() => {})
+    }, 200)
+    return () => clearTimeout(timer)
+  }, [activeItems, form.hall, form.latitude, form.longitude, form.deliveryType, selectedPoint?.id])
+
+  const activePricing = form.deliveryType === 'BULK' ? bulkPricing : instantPricing
+  const groups = activePricing.groups
+  const subtotal = activePricing.subtotal
+  const delivery = quote ? quote.deliveryFee : activePricing.delivery
+  const serviceFee = quote ? quote.serviceFee : activePricing.serviceFee
+  const total = subtotal + delivery + serviceFee
+  const bulkSavings = quote?.comparison?.bulkSavings ??
+    Math.max(0, (instantPricing.delivery + instantPricing.serviceFee) - (bulkPricing.delivery + bulkPricing.serviceFee))
   const manyStores = groups.length > 1
 
-  const problems = items.filter(i => problemOf(i))
+  const problems = activeItems.filter(i => problemOf(i))
   const blocked = problems.length > 0
 
   const inp = {
@@ -319,7 +445,6 @@ export default function Checkout() {
     fontFamily: 'Inter, sans-serif', color: '#2B2B2B',
     transition: 'border-color 0.15s',
   }
-
   const lbl = {
     fontSize: 10, fontWeight: 800,
     letterSpacing: '0.12em', color: '#39332E',
@@ -338,14 +463,55 @@ export default function Checkout() {
       latitude: loc.latitude ?? null,
       longitude: loc.longitude ?? null,
     }))
+    if (loc.name) setDeliveryLoc(loc)
     setError('')
   }
 
+  async function detectClosestHub() {
+    setGpsBusy(true)
+    setGpsMsg('Verifying your GPS location…')
+    setError('')
+    try {
+      const result = await getVerifiedCurrentLocation(locations, setGpsMsg)
+      const ranked = rankPickupPoints(pickupPoints, { latitude: result.latitude, longitude: result.longitude })
+      const nearest = ranked[0]
+      setDeliveryLoc(result)
+      setForm(prev => ({
+        ...prev,
+        hall: result.name,
+        latitude: result.latitude,
+        longitude: result.longitude,
+        pickupPointId: nearest ? (nearest.id || nearest.code) : prev.pickupPointId,
+      }))
+      toast.success(nearest
+        ? `Location verified! Closest hub: ${nearest.name}${nearest.distanceKm != null ? ` (${formatDistance(nearest.distanceKm)})` : ''}.`
+        : 'Location verified!')
+    } catch (err) {
+      setError(err.message || 'Could not detect your location. Tap any hub on the map instead.')
+    } finally {
+      setGpsBusy(false)
+      setGpsMsg('')
+    }
+  }
+
+  function handleQtyChange(key, nextQty) {
+    if (isBuyNow) updateBuyNowQty(nextQty)
+    else updateQty(key, nextQty)
+  }
+
   function handleReview() {
-    if (!form.fullName) return setError('Please enter your full name.')
-    if (!form.phone) return setError('Please enter your WhatsApp number.')
-    if (!form.hall.trim()) return setError('Please choose or type your delivery location.')
-    if (blocked) return setError('Some items in your cart need attention. Please fix them first.')
+    if (!form.fullName.trim()) return setError('Please enter your full name.')
+    if (!form.phone.trim()) return setError('Please enter your phone number.')
+    if (form.deliveryType === 'INSTANT' && !form.hall.trim()) {
+      return setError('Please select or verify your delivery location.')
+    }
+    if (form.deliveryType === 'BULK' && !selectedPoint) {
+      return setError('Please select a central Pickup Point for Bulk Delivery.')
+    }
+    if (form.deliveryType === 'BULK' && !selectedSlot) {
+      return setError('Please select a pickup time slot.')
+    }
+    if (blocked) return setError('Some items need attention before checkout. Please fix them first.')
     setError('')
     setStep('review')
     window.scrollTo({ top: 0, behavior: 'smooth' })
@@ -353,7 +519,7 @@ export default function Checkout() {
 
   async function handlePlaceOrder() {
     if (blocked) {
-      setError('Some items in your cart need attention. Please fix them first.')
+      setError('Some items need attention before checkout.')
       return
     }
 
@@ -362,47 +528,56 @@ export default function Checkout() {
 
     let created = null
     try {
-      if (items.some(i => !i.vendorId)) throw new Error('Some cart items are missing store info. Please remove them and add them again.')
+      if (activeItems.some(i => !(i.vendorId || i.vendor?.id))) {
+        throw new Error('Some items are missing vendor info. Please remove and add them again.')
+      }
 
-      // One request: the server makes one order per store and one payment for all of them
       const res = await api.post('/orders/checkout', {
-        items: items.map(item => ({
+        items: activeItems.map(item => ({
           productId: item.id,
           unitId: item.unitId || null,
+          unitLabel: item.unitLabel || getUnitLabel(item),
           quantity: item.qty,
         })),
-        deliveryHall: form.hall.trim(),
-        deliveryLat: form.latitude,
-        deliveryLng: form.longitude,
-        deliveryRoom: form.room || '',
-        recipientName: form.fullName,
-        recipientPhone: form.phone,
-        paymentMethod: form.paymentMethod, // 'PAYSTACK' | 'OPAY'
+        deliveryType: form.deliveryType,
+        deliveryHall: form.deliveryType === 'BULK' ? selectedPoint.name : form.hall.trim(),
+        deliveryLat: form.deliveryType === 'BULK' ? selectedPoint.latitude : form.latitude,
+        deliveryLng: form.deliveryType === 'BULK' ? selectedPoint.longitude : form.longitude,
+        deliveryRoom: form.deliveryType === 'BULK' ? selectedPoint.address : (form.room || ''),
+        pickupPointId: form.deliveryType === 'BULK' ? (selectedPoint.id || selectedPoint.code) : null,
+        pickupSlot: form.deliveryType === 'BULK' ? selectedSlot.id : null,
+        recipientName: form.fullName.trim(),
+        recipientPhone: form.phone.trim(),
+        paymentMethod: form.paymentMethod,
       })
       created = res.data
 
-      // Pay once for everything. The cart is cleared once payment is confirmed.
-      if (form.paymentMethod === 'OPAY') {
-        const payRes = await api.post('/payments/opay/initialize', { groupId: created.group.id })
-        window.location.href = payRes.data.cashierUrl
-      } else {
-        const payRes = await api.post('/payments/initialize', { groupId: created.group.id })
-        window.location.href = payRes.data.authorizationUrl
-      }
-      return
-    } catch (err) {
-      console.error(err)
+      const modeQuery = isBuyNow ? '&mode=buynow' : ''
 
-      // The orders exist but the payment page would not open: let them retry from their orders
-      if (created) {
-        toast.error('Your orders are saved, but the payment page would not open. You can complete payment from your orders.')
-        navigate(created.orders.length > 1 ? '/orders' : `/orders/${created.orders[0].id}`)
+      if (form.paymentMethod === 'BANK_TRANSFER') {
+        navigate(`/order-confirmation?bankTransfer=1&groupId=${created.group.id}${modeQuery}`, { replace: true })
         return
       }
 
+      if (form.paymentMethod === 'OPAY') {
+        const payRes = await api.post('/payments/opay/initialize', { groupId: created.group.id })
+        window.location.href = payRes.data.cashierUrl
+        return
+      }
+
+      const payRes = await api.post('/payments/initialize', { groupId: created.group.id })
+      window.location.href = payRes.data.authorizationUrl
+      return
+    } catch (err) {
+      console.error(err)
+      if (created) {
+        toast.error('Your order was saved, but the payment screen did not open. Complete payment from your orders.')
+        navigate(created.orders.length > 1 ? '/orders' : `/orders/${created.orders[0].id}`)
+        return
+      }
       setError(err.response?.data?.error || err.message || 'Something went wrong. Please try again.')
       setStep('review')
-      refreshCart() // stock or prices may have just changed
+      refreshCart()
     } finally {
       setLoading(false)
     }
@@ -414,30 +589,31 @@ export default function Checkout() {
         minHeight: '100vh', backgroundColor: '#F7F4EF',
         display: 'flex', alignItems: 'center',
         justifyContent: 'center', flexDirection: 'column',
-        fontFamily: 'Inter, sans-serif', gap: 20,
-        padding: '24px',
+        fontFamily: 'Inter, sans-serif', gap: 20, padding: 24,
       }}>
         <div style={{
           width: 56, height: 56, borderRadius: '50%',
-          border: '3px solid #BE864B', borderTopColor: 'transparent',
+          border: '3px solid #BE6B1A', borderTopColor: 'transparent',
           animation: 'spin 0.8s linear infinite',
         }} />
         <style>{`@keyframes spin { to { transform: rotate(360deg) } }`}</style>
         <div style={{ textAlign: 'center' }}>
           <h2 style={{ fontSize: 20, fontWeight: 800, marginBottom: 8, color: '#1D1D1D' }}>
-            Processing your {manyStores ? 'orders' : 'order'}...
+            Creating your {manyStores ? 'orders' : 'order'}…
           </h2>
           <p style={{ fontSize: 14, color: '#9C9488' }}>
-            {form.paymentMethod === 'OPAY' ? 'Taking you to OPay...' : 'Taking you to Paystack...'}
+            {form.paymentMethod === 'BANK_TRANSFER'
+              ? 'Preparing your free Escrow bank transfer details…'
+              : 'Opening secure Paystack checkout…'}
           </p>
         </div>
       </div>
     )
   }
 
-  // Nothing to check out: send the buyer back to the cart.
-  // (After the processing block on purpose, so this doesn't fire mid-payment.)
-  if (items.length === 0) return <Navigate to="/cart" replace />
+  if (activeItems.length === 0) {
+    return <Navigate to={isBuyNow ? '/marketplace' : '/cart'} replace />
+  }
 
   const attentionBox = blocked && (
     <div style={{
@@ -447,10 +623,7 @@ export default function Checkout() {
       fontSize: 12, color: '#B91C1C', fontWeight: 500, marginBottom: 12, lineHeight: 1.5,
     }}>
       <AlertCircle size={14} style={{ flexShrink: 0, marginTop: 2 }} />
-      <span>
-        Some items are sold out or over the available stock. Fix them in the Your items list on the review step,
-        or in your cart.
-      </span>
+      <span>Some items are sold out or exceed available stock. Adjust quantity or remove them before checkout.</span>
     </div>
   )
 
@@ -460,21 +633,15 @@ export default function Checkout() {
       display: 'flex', flexDirection: 'column',
       fontFamily: 'Inter, sans-serif',
     }}>
-
-      {/* Nav */}
+      {/* Top nav */}
       <div style={{
         borderBottom: '1px solid rgba(0,0,0,0.06)',
         padding: isMobile ? '0 16px' : '0 32px',
-        height: 52,
-        display: 'flex', alignItems: 'center',
+        height: 52, display: 'flex', alignItems: 'center',
         justifyContent: 'space-between',
-        backgroundColor: '#F7F4EF',
-        position: 'sticky', top: 0, zIndex: 50,
+        backgroundColor: '#F7F4EF', position: 'sticky', top: 0, zIndex: 50,
       }}>
-        <Link to="/" style={{
-          fontWeight: 900, fontSize: isMobile ? 14 : 15,
-          color: '#1D1D1D', textDecoration: 'none',
-        }}>
+        <Link to="/" style={{ fontWeight: 900, fontSize: 15, color: '#1D1D1D', textDecoration: 'none' }}>
           BUYLENCE
         </Link>
         {!isMobile && (
@@ -492,220 +659,383 @@ export default function Checkout() {
         </div>
       </div>
 
-      {/* Content */}
+      {/* Main container */}
       <div style={{
-        flex: 1, maxWidth: 900, margin: '0 auto',
-        width: '100%',
-        padding: isMobile ? '20px 16px 100px' : '36px 32px 64px',
+        flex: 1, maxWidth: 960, margin: '0 auto', width: '100%',
+        padding: isMobile ? '20px 16px 100px' : '32px 28px 64px',
       }}>
-
-        {/* Back */}
         <button
-          onClick={() => step === 'review' ? setStep('form') : navigate('/cart')}
+          type="button"
+          onClick={() => step === 'review' ? setStep('form') : navigate(isBuyNow ? -1 : '/cart')}
           style={{
             display: 'flex', alignItems: 'center', gap: 6,
-            background: 'none', border: 'none',
-            color: '#7F766B', cursor: 'pointer',
-            fontSize: 12, fontWeight: 600,
-            letterSpacing: '0.08em', marginBottom: 20, padding: 0,
+            background: 'none', border: 'none', color: '#7F766B', cursor: 'pointer',
+            fontSize: 12, fontWeight: 600, letterSpacing: '0.08em', marginBottom: 16, padding: 0,
           }}
         >
           <ArrowLeft size={14} />
-          {step === 'review' ? 'BACK TO DETAILS' : 'BACK TO CART'}
+          {step === 'review' ? 'BACK TO DETAILS' : isBuyNow ? 'BACK TO PRODUCT' : 'BACK TO CART'}
         </button>
 
-        {/* Heading */}
-        <div style={{ marginBottom: 20 }}>
+        <div style={{ marginBottom: 18 }}>
           <h1 style={{
-            fontSize: isMobile ? 32 : 44,
-            fontWeight: 900, letterSpacing: '-2px',
-            margin: '0 0 4px', color: '#1D1D1D', lineHeight: 1,
+            fontSize: isMobile ? 28 : 40, fontWeight: 900, letterSpacing: '-1.5px',
+            margin: '0 0 4px', color: '#1D1D1D', lineHeight: 1.05,
           }}>
-            {step === 'review' ? 'REVIEW' : 'CHECKOUT'}
+            {step === 'review' ? 'REVIEW ORDER' : isBuyNow ? 'EXPRESS CHECKOUT' : 'CHECKOUT'}
           </h1>
-          <p style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.12em', color: '#9C9488' }}>
-            {step === 'review' ? 'CONFIRM BEFORE PAYMENT' : 'SECURE YOUR CAMPUS ESSENTIALS'}
+          <p style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.12em', color: '#9C9488', margin: 0 }}>
+            {step === 'review' ? 'CONFIRM DELIVERY & PAYMENT' : 'CHOOSE INSTANT OR BULK PICKUP DELIVERY'}
           </p>
         </div>
 
-        {/* Several stores: one payment */}
-        {manyStores && (
-          <div style={{
-            display: 'flex', gap: 10, alignItems: 'flex-start',
-            backgroundColor: '#F0FDF4', border: '1px solid #BBF7D0',
-            borderRadius: 10, padding: '12px 14px', marginBottom: 18,
-            fontSize: 12, color: '#166534', lineHeight: 1.6,
-          }}>
-            <Store size={15} style={{ flexShrink: 0, marginTop: 2 }} />
-            <span>
-              This checkout has <strong>{groups.length} stores</strong>. You pay <strong>once</strong>, and each
-              store prepares and delivers its own order.
-            </span>
-          </div>
-        )}
-
-        {/* Progress */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 0, marginBottom: 24 }}>
-          {['Details', 'Review', 'Confirmed'].map((s, i) => {
-            const stepNum = step === 'form' ? 0 : step === 'review' ? 1 : 2
-            const done = i <= stepNum
-            return (
-              <div key={s} style={{ display: 'flex', alignItems: 'center', flex: i < 2 ? 1 : 0 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                  <div style={{
-                    width: 20, height: 20, borderRadius: '50%',
-                    backgroundColor: done ? '#BE864B' : '#E4DDD3',
-                    display: 'flex', alignItems: 'center',
-                    justifyContent: 'center', color: done ? 'white' : '#9C9488',
-                    fontSize: 10, fontWeight: 800, flexShrink: 0,
-                  }}>
-                    {i + 1}
-                  </div>
-                  {!isMobile && (
-                    <span style={{
-                      fontSize: 11, fontWeight: done ? 700 : 500,
-                      color: done ? '#1D1D1D' : '#9C9488', whiteSpace: 'nowrap',
-                    }}>
-                      {s}
-                    </span>
-                  )}
-                </div>
-                {i < 2 && (
-                  <div style={{
-                    flex: 1, height: 1,
-                    margin: isMobile ? '0 6px' : '0 10px',
-                    backgroundColor: i < stepNum ? '#BE864B' : '#E4DDD3',
-                  }} />
-                )}
-              </div>
-            )
-          })}
-        </div>
-
-        {/* Main grid — stack on mobile */}
+        {/* Grid */}
         <div style={{
           display: 'grid',
-          gridTemplateColumns: isMobile ? '1fr' : '1fr 300px',
+          gridTemplateColumns: isMobile ? '1fr' : '1fr 320px',
           gap: 20, alignItems: 'start',
         }}>
-
-          {/* Left */}
+          {/* Left column */}
           <div>
             {step === 'form' ? (
               <>
                 {attentionBox}
 
-                {/* Contact */}
+                {/* 01 Contact */}
                 <Section number="01" title="CONTACT INFORMATION">
                   <div style={{
                     display: 'grid',
                     gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr',
                     gap: 12,
                   }}>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                    <div>
                       <label style={lbl}>FULL NAME</label>
                       <input
                         type="text" value={form.fullName}
                         onChange={e => handleChange('fullName', e.target.value)}
                         placeholder="Adewole Johnson"
                         style={inp}
-                        onFocus={e => e.target.style.borderColor = '#BE864B'}
-                        onBlur={e => e.target.style.borderColor = '#E4DDD3'}
                       />
                     </div>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                      <label style={lbl}>WHATSAPP PHONE</label>
+                    <div>
+                      <label style={lbl}>PHONE NUMBER</label>
                       <input
                         type="tel" value={form.phone}
                         onChange={e => handleChange('phone', e.target.value)}
                         placeholder="+234 812 345 6789"
                         style={inp}
-                        onFocus={e => e.target.style.borderColor = '#BE864B'}
-                        onBlur={e => e.target.style.borderColor = '#E4DDD3'}
                       />
                     </div>
                   </div>
+                  <p style={{
+                    display: 'flex', alignItems: 'center', gap: 6,
+                    fontSize: 11, color: '#7F766B', margin: '10px 0 0',
+                  }}>
+                    <Mail size={12} color="#BE6B1A" />
+                    Order updates &amp; your 6-digit verification code are sent free via <strong>In-App Notifications &amp; Email</strong> ({user?.email || 'your email'}).
+                  </p>
                 </Section>
 
-                {/* Delivery */}
-                <Section number="02" title="DELIVERY POINT">
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                    <LocationPicker
-                      value={form.hall}
-                      onChange={handleLocationChange}
-                      label="DELIVERY LOCATION"
-                      placeholder="Choose where we should deliver..."
-                      inputStyle={inp}
-                      labelStyle={lbl}
-                    />
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                      <label style={lbl}>ROOM / BLOCK / DIRECTIONS (OPTIONAL)</label>
-                      <input
-                        type="text" value={form.room}
-                        onChange={e => handleChange('room', e.target.value)}
-                        placeholder="e.g. Block A, Room 201, or 'opposite the cafeteria'"
-                        style={inp}
-                        onFocus={e => e.target.style.borderColor = '#BE864B'}
-                        onBlur={e => e.target.style.borderColor = '#E4DDD3'}
-                      />
-                    </div>
+                {/* 02 Delivery Mode & Location */}
+                <Section number="02" title="DELIVERY METHOD & LOCATION">
+                  {/* Mode Switcher: Instant vs Bulk */}
+                  <div style={{
+                    display: 'grid',
+                    gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr',
+                    gap: 10, marginBottom: 16,
+                  }}>
+                    {/* Instant Delivery */}
+                    <button
+                      type="button"
+                      onClick={() => handleChange('deliveryType', 'INSTANT')}
+                      style={{
+                        textAlign: 'left', padding: '14px', borderRadius: 12,
+                        border: `2px solid ${form.deliveryType === 'INSTANT' ? '#BE6B1A' : '#E4DDD3'}`,
+                        backgroundColor: form.deliveryType === 'INSTANT' ? '#FFF8F2' : 'white',
+                        cursor: 'pointer', fontFamily: 'Inter, sans-serif',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13.5, fontWeight: 900, color: '#1D1D1D' }}>
+                          <Zap size={15} color="#BE6B1A" /> Instant Delivery
+                        </span>
+                        <span style={{ fontSize: 13, fontWeight: 900, color: '#BE6B1A' }}>
+                          ₦{(quote?.comparison?.instant?.deliveryFee ?? instantPricing.delivery).toLocaleString()}
+                        </span>
+                      </div>
+                      <p style={{ fontSize: 11.5, color: '#6E665C', margin: 0, lineHeight: 1.5 }}>
+                        Direct rider dispatch to your hall gate or address. Priced dynamically by distance &amp; zone.
+                      </p>
+                    </button>
+
+                    {/* Bulk Delivery */}
+                    <button
+                      type="button"
+                      onClick={() => handleChange('deliveryType', 'BULK')}
+                      style={{
+                        textAlign: 'left', padding: '14px', borderRadius: 12,
+                        border: `2px solid ${form.deliveryType === 'BULK' ? '#16A34A' : '#E4DDD3'}`,
+                        backgroundColor: form.deliveryType === 'BULK' ? '#F0FDF4' : 'white',
+                        cursor: 'pointer', fontFamily: 'Inter, sans-serif',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13.5, fontWeight: 900, color: '#1D1D1D' }}>
+                          <Package size={15} color="#16A34A" /> Bulk Pickup
+                        </span>
+                        <span style={{ fontSize: 13, fontWeight: 900, color: '#16A34A' }}>
+                          ₦{(quote?.comparison?.bulk?.deliveryFee ?? bulkPricing.delivery).toLocaleString()}
+                        </span>
+                      </div>
+                      <p style={{ fontSize: 11.5, color: '#5A5550', margin: '0 0 6px', lineHeight: 1.5 }}>
+                        Fixed shuttle drops to central campus hubs &amp; Mayfair at 8am, 12pm, 3pm &amp; 6pm. Verified by a Pickup Manager.
+                      </p>
+                      {bulkSavings > 0 && (
+                        <span style={{
+                          display: 'inline-block', fontSize: 10, fontWeight: 800,
+                          backgroundColor: '#DCFCE7', color: '#166534',
+                          padding: '2px 8px', borderRadius: 999,
+                        }}>
+                          SAVE ₦{bulkSavings.toLocaleString()} vs Instant
+                        </span>
+                      )}
+                    </button>
                   </div>
-                </Section>
 
-                {/* Payment */}
-                <Section number="03" title="PAYMENT METHOD">
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    {PAYMENT_OPTIONS.map(pm => (
-                      <div
-                        key={pm.id}
-                        onClick={() => handleChange('paymentMethod', pm.id)}
-                        style={{
-                          padding: '14px',
-                          border: `2px solid ${form.paymentMethod === pm.id ? '#BE864B' : '#E4DDD3'}`,
-                          borderRadius: 10,
-                          backgroundColor: form.paymentMethod === pm.id ? '#FFF8F2' : 'white',
-                          cursor: 'pointer', transition: 'all 0.15s',
-                        }}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
-                          <div style={{
-                            width: 16, height: 16, borderRadius: '50%',
-                            border: `2px solid ${form.paymentMethod === pm.id ? '#BE864B' : '#C8B89A'}`,
-                            backgroundColor: form.paymentMethod === pm.id ? '#BE864B' : 'white',
-                            flexShrink: 0, marginTop: 2,
-                          }} />
-                          <div style={{ flex: 1 }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 3 }}>
-                              <span style={{ fontSize: 16 }}>{pm.icon}</span>
-                              <span style={{ fontSize: 13, fontWeight: 700 }}>{pm.label}</span>
-                              {pm.badge && (
-                                <span style={{
-                                  fontSize: 9, fontWeight: 800, letterSpacing: '0.08em',
-                                  padding: '2px 6px', borderRadius: 4,
-                                  backgroundColor: '#F0FDF4', color: '#16A34A',
-                                }}>
-                                  {pm.badge}
+                  {/* INSTANT DELIVERY DETAILS */}
+                  {form.deliveryType === 'INSTANT' ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                      <LocationPicker
+                        value={form.hall}
+                        latitude={form.latitude}
+                        longitude={form.longitude}
+                        onChange={handleLocationChange}
+                        label="INSTANT DELIVERY LOCATION"
+                        placeholder="Choose hall, faculty, or off-campus area..."
+                        inputStyle={inp}
+                        labelStyle={lbl}
+                      />
+                      <div>
+                        <label style={lbl}>ROOM / BLOCK / DIRECTIONS (OPTIONAL)</label>
+                        <input
+                          type="text" value={form.room}
+                          onChange={e => handleChange('room', e.target.value)}
+                          placeholder="e.g. Block A, Room 201, or 'beside Mayfair Pharmacy'"
+                          style={inp}
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    /* BULK DELIVERY: CLOSEST PICKUP POINT + MAP + TIME SLOTS */
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                      {/* GPS Closest Hub Finder */}
+                      <div style={{
+                        display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+                        flexWrap: 'wrap', gap: 10,
+                        backgroundColor: '#FAF8F5', border: '1px solid #E8E1D7',
+                        borderRadius: 10, padding: '10px 12px',
+                      }}>
+                        <div style={{ fontSize: 12, color: '#5A5550' }}>
+                          {form.latitude != null ? (
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: '#166534', fontWeight: 700 }}>
+                              <CheckCircle2 size={14} /> Showing pickup hubs nearest to {form.hall || 'your GPS location'}
+                            </span>
+                          ) : (
+                            <span>Verify your current location to auto-pick the closest Pickup Hub</span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={detectClosestHub}
+                          disabled={gpsBusy}
+                          style={{
+                            display: 'inline-flex', alignItems: 'center', gap: 6,
+                            padding: '7px 12px', borderRadius: 8,
+                            border: '1.5px solid #16A34A', backgroundColor: 'white',
+                            color: '#166534', fontSize: 11.5, fontWeight: 800,
+                            cursor: gpsBusy ? 'not-allowed' : 'pointer',
+                            fontFamily: 'Inter, sans-serif',
+                          }}
+                        >
+                          <Crosshair size={13} />
+                          {gpsBusy ? (gpsMsg || 'Locating…') : 'Find Closest Hub'}
+                        </button>
+                      </div>
+
+                      {/* Interactive Campus + Mayfair Map */}
+                      <InteractiveMap
+                        userLocation={form.latitude != null ? { latitude: form.latitude, longitude: form.longitude, name: form.hall } : null}
+                        pickupPoints={rankedPoints}
+                        selectedPickupId={selectedPoint?.id || selectedPoint?.code}
+                        closestPickupId={closestPoint?.distanceKm != null ? (closestPoint.id || closestPoint.code) : null}
+                        onSelectPickup={pt => handleChange('pickupPointId', pt.id || pt.code)}
+                        onRequestGps={detectClosestHub}
+                        gpsLoading={gpsBusy}
+                        height={230}
+                      />
+
+                      {/* Pickup Point cards (sorted nearest first) */}
+                      <div>
+                        <label style={lbl}>SELECT CENTRAL PICKUP POINT</label>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                          {rankedPoints.map((pt, idx) => {
+                            const ptKey = pt.id || pt.code
+                            const isSelected = (selectedPoint?.id || selectedPoint?.code) === ptKey
+                            const isClosest = idx === 0 && pt.distanceKm != null
+                            const isOffCampus = pt.zone === 'OFF_CAMPUS'
+                            return (
+                              <button
+                                key={ptKey}
+                                type="button"
+                                onClick={() => handleChange('pickupPointId', ptKey)}
+                                style={{
+                                  textAlign: 'left', width: '100%', padding: '12px 14px',
+                                  borderRadius: 10,
+                                  border: `1.5px solid ${isSelected ? '#16A34A' : '#E4DDD3'}`,
+                                  backgroundColor: isSelected ? '#F0FDF4' : 'white',
+                                  cursor: 'pointer', fontFamily: 'Inter, sans-serif',
+                                  display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10,
+                                }}
+                              >
+                                <div style={{ minWidth: 0 }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 3 }}>
+                                    <MapPin size={13} color={isSelected ? '#16A34A' : '#BE6B1A'} />
+                                    <span style={{ fontSize: 13, fontWeight: 800, color: '#1D1D1D' }}>{pt.name}</span>
+                                    {isClosest && (
+                                      <span style={{
+                                        fontSize: 9.5, fontWeight: 800, padding: '2px 7px', borderRadius: 999,
+                                        backgroundColor: '#16A34A', color: 'white',
+                                      }}>
+                                        CLOSEST TO YOU
+                                      </span>
+                                    )}
+                                    <span style={{
+                                      fontSize: 9.5, fontWeight: 700, padding: '2px 6px', borderRadius: 4,
+                                      backgroundColor: isOffCampus ? '#FEF3C7' : '#F3EFE9',
+                                      color: isOffCampus ? '#92400E' : '#6E665C',
+                                    }}>
+                                      {isOffCampus ? 'OFF-CAMPUS HUB' : 'CAMPUS HUB'}
+                                    </span>
+                                  </div>
+                                  <p style={{ fontSize: 11, color: '#7F766B', margin: 0 }}>
+                                    {pt.address}{pt.distanceKm != null ? ` · ${formatDistance(pt.distanceKm)} away` : ''}
+                                  </p>
+                                </div>
+                                <span style={{ fontSize: 13, fontWeight: 900, color: '#16A34A', flexShrink: 0 }}>
+                                  ₦{pt.bulkFee}
                                 </span>
-                              )}
-                            </div>
-                            <p style={{ fontSize: 11, color: '#7F766B', margin: 0 }}>{pm.desc}</p>
-                          </div>
+                              </button>
+                            )
+                          })}
                         </div>
                       </div>
-                    ))}
+
+                      {/* Batch Pickup Time & Order Cutoff Slots */}
+                      <div>
+                        <label style={lbl}>CHOOSE PICKUP TIME &amp; ORDER CUTOFF</label>
+                        <div style={{
+                          display: 'grid',
+                          gridTemplateColumns: isMobile ? '1fr 1fr' : 'repeat(4, 1fr)',
+                          gap: 8,
+                        }}>
+                          {bulkSlots.map(slot => {
+                            const active = selectedSlot?.id === slot.id
+                            return (
+                              <button
+                                key={slot.id}
+                                type="button"
+                                onClick={() => handleChange('pickupSlot', slot.id)}
+                                style={{
+                                  padding: '10px 10px', borderRadius: 10, textAlign: 'left',
+                                  border: `1.5px solid ${active ? '#16A34A' : '#E4DDD3'}`,
+                                  backgroundColor: active ? '#F0FDF4' : 'white',
+                                  cursor: 'pointer', fontFamily: 'Inter, sans-serif',
+                                }}
+                              >
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                                  <span style={{
+                                    fontSize: 9.5, fontWeight: 800,
+                                    color: slot.isOpenToday ? '#16A34A' : '#9C9488',
+                                  }}>
+                                    {slot.dayLabel.toUpperCase()}
+                                  </span>
+                                  <Clock size={11} color={active ? '#16A34A' : '#9C9488'} />
+                                </div>
+                                <p style={{ fontSize: 15, fontWeight: 900, color: '#1D1D1D', margin: '0 0 2px' }}>
+                                  {slot.pickupTime}
+                                </p>
+                                <p style={{ fontSize: 10, color: '#7F766B', margin: 0, fontWeight: 600 }}>
+                                  Order by {slot.cutoffTime}
+                                </p>
+                                {slot.isOpenToday && (
+                                  <p style={{ fontSize: 9.5, color: '#BE6B1A', fontWeight: 800, margin: '3px 0 0' }}>
+                                    {formatCutoffCountdown(slot.minutesUntilCutoff)}
+                                  </p>
+                                )}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </Section>
+
+                {/* 03 Payment */}
+                <Section number="03" title="PAYMENT METHOD (ESCROW PROTECTED)">
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {PAYMENT_OPTIONS.map(pm => {
+                      const Icon = pm.Icon
+                      const active = form.paymentMethod === pm.id
+                      return (
+                        <div
+                          key={pm.id}
+                          onClick={() => handleChange('paymentMethod', pm.id)}
+                          style={{
+                            padding: '14px',
+                            border: `2px solid ${active ? '#BE6B1A' : '#E4DDD3'}`,
+                            borderRadius: 10,
+                            backgroundColor: active ? '#FFF8F2' : 'white',
+                            cursor: 'pointer', transition: 'all 0.15s',
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
+                            <div style={{
+                              width: 16, height: 16, borderRadius: '50%',
+                              border: `2px solid ${active ? '#BE6B1A' : '#C8B89A'}`,
+                              backgroundColor: active ? '#BE6B1A' : 'white',
+                              flexShrink: 0, marginTop: 2,
+                            }} />
+                            <div style={{ flex: 1 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 3, flexWrap: 'wrap' }}>
+                                <Icon size={15} color="#BE6B1A" />
+                                <span style={{ fontSize: 13, fontWeight: 800, color: '#1D1D1D' }}>{pm.label}</span>
+                                {pm.badge && (
+                                  <span style={{
+                                    fontSize: 9, fontWeight: 800, letterSpacing: '0.07em',
+                                    padding: '2px 7px', borderRadius: 4,
+                                    backgroundColor: '#F0FDF4', color: '#16A34A',
+                                  }}>
+                                    {pm.badge}
+                                  </span>
+                                )}
+                              </div>
+                              <p style={{ fontSize: 11.5, color: '#7F766B', margin: 0 }}>{pm.desc}</p>
+                            </div>
+                          </div>
+                        </div>
+                      )
+                    })}
                   </div>
 
-                  {/* Escrow notice */}
                   <div style={{
                     marginTop: 12, backgroundColor: '#F7F4EF',
-                    border: '1px solid rgba(0,0,0,0.06)',
-                    borderRadius: 8, padding: '10px 12px',
-                    display: 'flex', gap: 8, alignItems: 'flex-start',
+                    border: '1px solid rgba(0,0,0,0.06)', borderRadius: 8,
+                    padding: '10px 12px', display: 'flex', gap: 8, alignItems: 'flex-start',
                   }}>
-                    <ShieldCheck size={13} color="#BE864B" style={{ flexShrink: 0, marginTop: 2 }} />
-                    <p style={{ fontSize: 11, color: '#7F766B', margin: 0, lineHeight: 1.6 }}>
-                      <strong style={{ color: '#1D1D1D' }}>Buylence Escrow:</strong>{' '}
-                      Your payment is held safely and only released to a vendor after you confirm that delivery.
+                    <ShieldCheck size={14} color="#BE6B1A" style={{ flexShrink: 0, marginTop: 1 }} />
+                    <p style={{ fontSize: 11, color: '#6E665C', margin: 0, lineHeight: 1.6 }}>
+                      <strong style={{ color: '#1D1D1D' }}>Buylence Escrow:</strong> Funds are held safely and released only after your 6-digit code is verified (by your Rider or Pickup Manager) and you confirm receipt.
                     </p>
                   </div>
                 </Section>
@@ -715,25 +1045,24 @@ export default function Checkout() {
                     display: 'flex', gap: 8, alignItems: 'center',
                     padding: '11px 14px', backgroundColor: '#FDECEC',
                     borderRadius: 8, fontSize: 12, color: '#B53B2F',
-                    fontWeight: 500, marginBottom: 12,
+                    fontWeight: 600, marginBottom: 12,
                   }}>
                     <AlertCircle size={14} /> {error}
                   </div>
                 )}
 
-                {/* On mobile the review button is in the bottom bar */}
                 {!isMobile && (
                   <button
+                    type="button"
                     onClick={handleReview}
                     disabled={blocked}
                     style={{
                       width: '100%', padding: '14px',
                       background: 'linear-gradient(90deg, #9A662F 0%, #D09A5F 100%)',
                       color: 'white', border: 'none', borderRadius: 10,
-                      fontWeight: 700, fontSize: 14,
+                      fontWeight: 800, fontSize: 14,
                       cursor: blocked ? 'not-allowed' : 'pointer',
-                      opacity: blocked ? 0.5 : 1,
-                      letterSpacing: '0.04em',
+                      opacity: blocked ? 0.5 : 1, letterSpacing: '0.04em',
                     }}
                   >
                     REVIEW ORDER →
@@ -741,36 +1070,50 @@ export default function Checkout() {
                 )}
               </>
             ) : (
+              /* STEP 2: REVIEW */
               <>
                 {attentionBox}
 
-                {/* Editable items, by store */}
                 <ItemsCard
                   groups={groups}
-                  onQty={updateQty}
+                  isBuyNow={isBuyNow}
+                  onQty={handleQtyChange}
                   onRemove={removeItem}
                   onSave={saveForLater}
                 />
 
                 <ReviewCard title="CONTACT INFORMATION" onEdit={() => setStep('form')}>
                   <ReviewRow label="Name" value={form.fullName} />
-                  <ReviewRow label="WhatsApp" value={form.phone} />
+                  <ReviewRow label="Phone" value={form.phone} />
+                  <ReviewRow label="Alerts" value={`In-App & Email (${user?.email || '—'})`} />
                 </ReviewCard>
 
-                <ReviewCard title="DELIVERY POINT" onEdit={() => setStep('form')}>
-                  <ReviewRow label="Location" value={form.hall} />
-                  <ReviewRow label="Details" value={form.room || '—'} />
-                  {form.latitude !== null && (
-                    <ReviewRow label="GPS" value="Shared ✓" />
+                <ReviewCard title="DELIVERY DETAILS" onEdit={() => setStep('form')}>
+                  <ReviewRow
+                    label="Mode"
+                    value={form.deliveryType === 'BULK' ? 'Bulk Delivery (Central Pickup Hub)' : 'Instant Delivery (Direct Rider)'}
+                  />
+                  {form.deliveryType === 'BULK' ? (
+                    <>
+                      <ReviewRow label="Pickup Point" value={selectedPoint?.name || '—'} />
+                      <ReviewRow label="Hub Address" value={selectedPoint?.address || '—'} />
+                      <ReviewRow label="Pickup Batch" value={selectedSlot?.label || '—'} />
+                      <ReviewRow label="Verification" value="6-digit code with Pickup Manager" />
+                    </>
+                  ) : (
+                    <>
+                      <ReviewRow label="Location" value={form.hall} />
+                      <ReviewRow label="Room / Notes" value={form.room || '—'} />
+                      {form.latitude !== null && <ReviewRow label="GPS Pin" value="Verified ✓" />}
+                    </>
                   )}
                 </ReviewCard>
 
                 <ReviewCard title="PAYMENT METHOD" onEdit={() => setStep('form')}>
                   <ReviewRow label="Method" value={METHOD_LABEL[form.paymentMethod]} />
-                  <ReviewRow label="Escrow" value="✓ Protected" />
+                  <ReviewRow label="Escrow" value="Protected ✓" />
                 </ReviewCard>
 
-                {/* Mobile has no side summary, so show the totals here */}
                 {isMobile && (
                   <div style={{
                     backgroundColor: 'white', border: '1px solid rgba(0,0,0,0.07)',
@@ -779,40 +1122,23 @@ export default function Checkout() {
                     <ReviewRow label="Subtotal" value={`₦${subtotal.toLocaleString()}`} />
                     <div style={{ height: 7 }} />
                     <ReviewRow
-                      label={manyStores ? `Delivery (${groups.length} stores)` : 'Delivery'}
+                      label={form.deliveryType === 'BULK' ? 'Bulk Hub Delivery' : 'Instant Delivery'}
                       value={`₦${delivery.toLocaleString()}`}
                     />
+                    <div style={{ height: 7 }} />
+                    <ReviewRow label="Platform Service Fee" value={`₦${serviceFee.toLocaleString()}`} />
                     <div style={{
                       display: 'flex', justifyContent: 'space-between', alignItems: 'center',
                       borderTop: '1px solid rgba(0,0,0,0.06)', marginTop: 10, paddingTop: 10,
                     }}>
                       <span style={{ fontSize: 13, fontWeight: 800 }}>TOTAL</span>
-                      <span style={{ fontSize: 18, fontWeight: 900, color: '#BE864B' }}>
+                      <span style={{ fontSize: 18, fontWeight: 900, color: '#BE6B1A' }}>
                         ₦{total.toLocaleString()}
                       </span>
                     </div>
                   </div>
                 )}
 
-                {/* How confirmation works */}
-                <div style={{
-                  backgroundColor: '#FFF8F2',
-                  border: '1px solid #F0D9C0',
-                  borderRadius: 10, padding: '14px',
-                  marginBottom: 14,
-                }}>
-                  <p style={{ fontSize: 12, fontWeight: 700, color: '#1D1D1D', margin: '0 0 6px' }}>
-                    How confirmation works
-                  </p>
-                  <p style={{ fontSize: 11, color: '#7F766B', margin: 0, lineHeight: 1.8 }}>
-                    1. You pay once → money held in escrow<br />
-                    2. Each store confirms & dispatches its order<br />
-                    3. You confirm receipt of each delivery<br />
-                    4. Each store is paid after you confirm its delivery
-                  </p>
-                </div>
-
-                {/* Payment window */}
                 <div style={{
                   display: 'flex', gap: 8, alignItems: 'flex-start',
                   backgroundColor: '#FFFBEB', border: '1px solid #FDE68A',
@@ -820,8 +1146,9 @@ export default function Checkout() {
                 }}>
                   <Clock size={14} color="#B45309" style={{ flexShrink: 0, marginTop: 1 }} />
                   <p style={{ fontSize: 11, color: '#92400E', margin: 0, lineHeight: 1.6 }}>
-                    Your {manyStores ? 'orders are' : 'order is'} held for <strong>{PAYMENT_WINDOW_MINUTES} minutes</strong> while you pay.
-                    If payment isn't completed in time, {manyStores ? 'they are' : 'it is'} cancelled and the items go back on sale.
+                    {form.paymentMethod === 'BANK_TRANSFER'
+                      ? 'On the next screen you will see our Escrow bank account details to complete your transfer.'
+                      : `Your order is held for ${PAYMENT_WINDOW_MINUTES} minutes while you complete payment.`}
                   </p>
                 </div>
 
@@ -830,7 +1157,7 @@ export default function Checkout() {
                     display: 'flex', gap: 8, alignItems: 'center',
                     padding: '11px 14px', backgroundColor: '#FDECEC',
                     borderRadius: 8, fontSize: 12, color: '#B53B2F',
-                    fontWeight: 500, marginBottom: 14,
+                    fontWeight: 600, marginBottom: 14,
                   }}>
                     <AlertCircle size={14} /> {error}
                   </div>
@@ -838,29 +1165,30 @@ export default function Checkout() {
 
                 {!isMobile && (
                   <button
+                    type="button"
                     onClick={handlePlaceOrder}
                     disabled={loading || blocked}
                     style={{
                       width: '100%', padding: '15px',
                       background: 'linear-gradient(90deg, #9A662F 0%, #D09A5F 100%)',
                       color: 'white', border: 'none', borderRadius: 10,
-                      fontWeight: 700, fontSize: 15,
+                      fontWeight: 800, fontSize: 15,
                       cursor: loading || blocked ? 'not-allowed' : 'pointer',
                       opacity: loading || blocked ? 0.5 : 1,
-                      letterSpacing: '0.04em',
-                      display: 'flex', alignItems: 'center',
-                      justifyContent: 'center', gap: 8,
+                      display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
                     }}
                   >
                     <ShieldCheck size={18} />
-                    PAY ₦{total.toLocaleString()} SECURELY
+                    {form.paymentMethod === 'BANK_TRANSFER'
+                      ? `PLACE ORDER & VIEW TRANSFER DETAILS (₦${total.toLocaleString()})`
+                      : `PAY ₦${total.toLocaleString()} SECURELY`}
                   </button>
                 )}
               </>
             )}
           </div>
 
-          {/* Right — summary (desktop only) */}
+          {/* Right sidebar summary (desktop) */}
           {!isMobile && (
             <div style={{
               backgroundColor: 'white',
@@ -868,7 +1196,7 @@ export default function Checkout() {
               borderRadius: 12, padding: '20px',
               position: 'sticky', top: 68,
             }}>
-              <h2 style={{ fontSize: 12, fontWeight: 800, letterSpacing: '0.1em', marginBottom: 14, color: '#1D1D1D' }}>
+              <h2 style={{ fontSize: 12, fontWeight: 800, letterSpacing: '0.1em', margin: '0 0 14px', color: '#1D1D1D' }}>
                 ORDER SUMMARY
               </h2>
 
@@ -879,7 +1207,7 @@ export default function Checkout() {
                       <p style={{
                         display: 'flex', alignItems: 'center', gap: 5,
                         fontSize: 10, fontWeight: 800, letterSpacing: '0.06em',
-                        color: '#BE864B', margin: '0 0 8px',
+                        color: '#BE6B1A', margin: '0 0 8px',
                       }}>
                         <Store size={11} /> {group.storeName.toUpperCase()}
                       </p>
@@ -889,25 +1217,25 @@ export default function Checkout() {
                         <div key={item.key || item.id || i} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                           <div style={{
                             width: 38, height: 38, borderRadius: 7,
-                            backgroundColor: '#F0EDE8', flexShrink: 0,
-                            overflow: 'hidden',
+                            backgroundColor: '#F0EDE8', flexShrink: 0, overflow: 'hidden',
                           }}>
                             {(item.img || item.images?.[0]) && (
                               <img
-                                src={item.img || item.images[0]}
-                                alt={item.name}
+                                src={item.img || item.images[0]} alt={item.name}
                                 referrerPolicy="no-referrer"
                                 style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                               />
                             )}
                           </div>
                           <div style={{ flex: 1, minWidth: 0 }}>
-                            <p style={{ fontSize: 12, fontWeight: 600, margin: 0 }}>
-                              {item.name}{item.unitLabel ? ` (${item.unitLabel})` : ''}
+                            <p style={{ fontSize: 12, fontWeight: 700, margin: 0, color: '#1D1D1D' }}>
+                              {item.name}
                             </p>
-                            <p style={{ fontSize: 10, color: '#9C9488', margin: 0 }}>×{item.qty}</p>
+                            <p style={{ fontSize: 10.5, color: '#8C8479', margin: 0 }}>
+                              ₦{item.price.toLocaleString()} / {getUnitLabel(item).toLowerCase()} × {item.qty}
+                            </p>
                           </div>
-                          <span style={{ fontSize: 12, fontWeight: 700 }}>
+                          <span style={{ fontSize: 12, fontWeight: 800 }}>
                             ₦{(item.price * item.qty).toLocaleString()}
                           </span>
                         </div>
@@ -919,23 +1247,21 @@ export default function Checkout() {
 
               <div style={{ borderTop: '1px solid rgba(0,0,0,0.06)', paddingTop: 12, marginBottom: 12 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 7 }}>
-                  <span style={{ color: '#9C9488', fontWeight: 700, letterSpacing: '0.06em' }}>SUBTOTAL</span>
+                  <span style={{ color: '#9C9488', fontWeight: 700 }}>SUBTOTAL</span>
                   <span style={{ fontWeight: 600 }}>₦{subtotal.toLocaleString()}</span>
                 </div>
-
-                {manyStores ? (
-                  groups.map(g => (
-                    <div key={g.vendorId} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 7 }}>
-                      <span style={{ color: '#9C9488', fontWeight: 600 }}>Delivery · {g.storeName}</span>
-                      <span style={{ fontWeight: 600 }}>₦{g.deliveryFee.toLocaleString()}</span>
-                    </div>
-                  ))
-                ) : (
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 7 }}>
-                    <span style={{ color: '#9C9488', fontWeight: 700, letterSpacing: '0.06em' }}>DELIVERY</span>
-                    <span style={{ fontWeight: 600 }}>₦{delivery.toLocaleString()}</span>
-                  </div>
-                )}
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 7 }}>
+                  <span style={{ color: '#9C9488', fontWeight: 700 }}>
+                    {form.deliveryType === 'BULK' ? 'BULK HUB DELIVERY' : 'INSTANT DELIVERY'}
+                  </span>
+                  <span style={{ fontWeight: 700, color: form.deliveryType === 'BULK' ? '#16A34A' : '#1D1D1D' }}>
+                    ₦{delivery.toLocaleString()}
+                  </span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 7 }}>
+                  <span style={{ color: '#9C9488', fontWeight: 700 }}>SERVICE FEE</span>
+                  <span style={{ fontWeight: 600 }}>₦{serviceFee.toLocaleString()}</span>
+                </div>
               </div>
 
               <div style={{
@@ -943,60 +1269,69 @@ export default function Checkout() {
                 borderTop: '1px solid rgba(0,0,0,0.06)', paddingTop: 12, marginBottom: 14,
               }}>
                 <span style={{ fontSize: 13, fontWeight: 800 }}>TOTAL</span>
-                <span style={{ fontSize: 20, fontWeight: 900, color: '#BE864B' }}>
+                <span style={{ fontSize: 20, fontWeight: 900, color: '#BE6B1A' }}>
                   ₦{total.toLocaleString()}
                 </span>
               </div>
 
-              {form.hall && (
+              {form.deliveryType === 'BULK' && selectedPoint ? (
                 <div style={{
                   backgroundColor: '#F0FDF4', border: '1px solid #BBF7D0',
-                  borderRadius: 8, padding: '9px 12px',
-                  fontSize: 12, color: '#166534',
+                  borderRadius: 8, padding: '10px 12px', fontSize: 11.5, color: '#166534', lineHeight: 1.5,
                 }}>
-                  📍 {form.hall}{form.room && ` · ${form.room}`}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontWeight: 800, marginBottom: 3 }}>
+                    <Package size={13} /> {selectedPoint.name}
+                  </div>
+                  <div>{selectedSlot?.label}</div>
                 </div>
-              )}
+              ) : form.hall ? (
+                <div style={{
+                  backgroundColor: '#FFF8F2', border: '1px solid #F0D9C0',
+                  borderRadius: 8, padding: '10px 12px', fontSize: 12, color: '#7A4F28',
+                  display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600,
+                }}>
+                  <MapPin size={13} color="#BE6B1A" />
+                  <span>{form.hall}{form.room ? ` · ${form.room}` : ''}</span>
+                </div>
+              ) : null}
             </div>
           )}
         </div>
       </div>
 
-      {/* Mobile sticky bottom bar */}
+      {/* Mobile sticky bar */}
       {isMobile && (
         <div style={{
           position: 'fixed', bottom: 0, left: 0, right: 0,
-          backgroundColor: 'white',
-          borderTop: '1px solid rgba(0,0,0,0.08)',
-          padding: '14px 20px',
-          display: 'flex', alignItems: 'center',
-          justifyContent: 'space-between', gap: 12,
-          zIndex: 50,
+          backgroundColor: 'white', borderTop: '1px solid rgba(0,0,0,0.08)',
+          padding: '12px 16px', display: 'flex', alignItems: 'center',
+          justifyContent: 'space-between', gap: 12, zIndex: 50,
           boxShadow: '0 -4px 20px rgba(0,0,0,0.08)',
         }}>
           <div>
-            <p style={{ fontSize: 11, color: '#9C9488', margin: '0 0 2px' }}>Total</p>
-            <p style={{ fontSize: 18, fontWeight: 900, color: '#BE864B', margin: 0 }}>
+            <p style={{ fontSize: 10.5, color: '#9C9488', margin: '0 0 2px', fontWeight: 700 }}>
+              {form.deliveryType === 'BULK' ? 'Bulk Pickup Total' : 'Instant Delivery Total'}
+            </p>
+            <p style={{ fontSize: 18, fontWeight: 900, color: '#BE6B1A', margin: 0 }}>
               ₦{total.toLocaleString()}
             </p>
           </div>
           <button
+            type="button"
             onClick={step === 'form' ? handleReview : handlePlaceOrder}
             disabled={loading || blocked}
             style={{
-              flex: 1, maxWidth: 220, padding: '13px',
+              flex: 1, maxWidth: 210, padding: '13px',
               background: 'linear-gradient(90deg, #9A662F 0%, #D09A5F 100%)',
               color: 'white', border: 'none', borderRadius: 10,
-              fontWeight: 700, fontSize: 13,
+              fontWeight: 800, fontSize: 12.5,
               cursor: loading || blocked ? 'not-allowed' : 'pointer',
               opacity: loading || blocked ? 0.5 : 1,
-              letterSpacing: '0.04em',
-              display: 'flex', alignItems: 'center',
-              justifyContent: 'center', gap: 6,
+              display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
             }}
           >
             <ShieldCheck size={15} />
-            {step === 'form' ? 'REVIEW ORDER' : 'PAY & PLACE ORDER'}
+            {step === 'form' ? 'REVIEW ORDER' : 'CONFIRM & PAY'}
           </button>
         </div>
       )}

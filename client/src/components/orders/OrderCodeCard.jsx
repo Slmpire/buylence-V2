@@ -12,14 +12,20 @@ const COPY = {
   },
   buyer: {
     title: 'YOUR DELIVERY CODE',
-    text: 'Give this code to the rider only when you have received your order. The delivery cannot be completed without it.',
+    text: 'Give this code to your rider only when you have received your order. The delivery cannot be completed without it.',
     done: 'Delivery code accepted. Please confirm receipt below to release the payment.',
     renew: 'you have not received your order yet',
   },
+  buyerBulk: {
+    title: 'YOUR BULK PICKUP CODE',
+    text: 'Show this 6-digit code to the Pickup Manager at your selected pickup point when collecting your order.',
+    done: 'Pickup verified by the Pickup Manager. Please confirm receipt below to release escrow payment.',
+    renew: 'you have not collected your order yet',
+  },
 }
 
-// role: 'vendor' (sees the pickup code) or 'buyer' (sees the delivery code)
-export default function OrderCodeCard({ orderId, role, status }) {
+// role: 'vendor' (sees the pickup code) or 'buyer' (sees the delivery/pickup code)
+export default function OrderCodeCard({ orderId, role, status, deliveryType = 'INSTANT' }) {
   const [codes, setCodes] = useState(null)
   const [busy, setBusy] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -42,7 +48,7 @@ export default function OrderCodeCard({ orderId, role, status }) {
 
   if (!codes || codes.role !== role) return null
 
-  const text = COPY[role]
+  const text = role === 'buyer' && deliveryType === 'BULK' ? COPY.buyerBulk : COPY[role]
   const verified = role === 'vendor' ? codes.pickupVerified : codes.deliveryVerified
 
   // Nothing to show at this stage

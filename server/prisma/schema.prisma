@@ -15,7 +15,13 @@ enum Role {
   BUYER
   VENDOR
   RIDER
+  PICKUP_MANAGER
   ADMIN
+}
+
+enum DeliveryType {
+  INSTANT
+  BULK
 }
 
 enum StoreType {
@@ -31,6 +37,7 @@ enum OrderStatus {
   READY_FOR_PICKUP
   ASSIGNED_TO_RIDER
   PICKED_UP
+  AT_PICKUP_POINT
   DELIVERED_BY_RIDER
   CONFIRMED_BY_BUYER
   CANCELLED
@@ -40,6 +47,7 @@ enum PaymentMethod {
   NOMBA
   PAYSTACK
   OPAY
+  BANK_TRANSFER
   PAY_ON_DELIVERY
 }
 
@@ -89,6 +97,7 @@ model User {
 
   vendor                 Vendor?
   rider                  Rider?
+  pickupManager          PickupManager?
   orders                 Order[]                 @relation("BuyerOrders")
   reviews                Review[]
   notifications          Notification[]
@@ -155,6 +164,48 @@ model Rider {
   @@map("riders")
 }
 
+// ─────────────── PICKUP POINT & MANAGER (BULK DELIVERY) ───────────────
+
+model PickupPoint {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  code      String   @unique
+  area      String   @default("OAU Campus")
+  zone      String   @default("CAMPUS") // CAMPUS | OFF_CAMPUS
+  address   String
+  landmark  String?
+  latitude  Float
+  longitude Float
+  bulkFee   Int      @default(150)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  managers PickupManager[]
+  orders   Order[]
+
+  @@index([zone])
+  @@index([isActive])
+  @@map("pickup_points")
+}
+
+model PickupManager {
+  id             String      @id @default(cuid())
+  userId         String      @unique
+  user           User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  pickupPointId  String
+  pickupPoint    PickupPoint @relation(fields: [pickupPointId], references: [id])
+  isActive       Boolean     @default(true)
+  totalHandovers Int         @default(0)
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  verifiedOrders Order[] @relation("PickupManagerOrders")
+
+  @@index([pickupPointId])
+  @@map("pickup_managers")
+}
+
 // ─────────────── PRODUCT ───────────────
 
 model Product {
@@ -210,13 +261,15 @@ model ProductUnit {
 // Groups multiple vendor orders into one payment.
 
 model PaymentGroup {
-  id            String        @id @default(cuid())
-  buyerId       String
-  paymentMethod PaymentMethod
-  total         Float
-  reference     String?       @unique
-  status        String        @default("PENDING")
+  id                  String        @id @default(cuid())
+  buyerId             String
+  paymentMethod       PaymentMethod
+  total               Float
+  reference           String?       @unique
+  status              String        @default("PENDING")
   // PENDING | PAID | EXPIRED | CANCELLED
+  transferNote        String?
+  transferSubmittedAt DateTime?
 
   createdAt DateTime @default(now())
 
@@ -241,12 +294,26 @@ model Order {
   riderId String?
   rider   Rider?  @relation("RiderOrders", fields: [riderId], references: [id])
 
+  pickupManagerId String?
+  pickupManager   PickupManager? @relation("PickupManagerOrders", fields: [pickupManagerId], references: [id])
+
   paymentGroupId String?
   paymentGroup   PaymentGroup? @relation(fields: [paymentGroupId], references: [id])
 
   status OrderStatus @default(PLACED)
 
   opayRef String? @unique
+
+  deliveryType DeliveryType @default(INSTANT)
+
+  pickupPointId   String?
+  pickupPoint     PickupPoint? @relation(fields: [pickupPointId], references: [id])
+  pickupPointName String?
+  pickupSlot      String?
+  pickupSlotLabel String?
+  pickupDate      String?
+  pickupCutoffAt  DateTime?
+  arrivedAtHubAt  DateTime?
 
   deliveryHall   String
   deliveryRoom   String?
@@ -255,14 +322,18 @@ model Order {
 
   deliveryLatitude  Float?
   deliveryLongitude Float?
+  distanceKm        Float?
 
   subtotal    Int
   deliveryFee Int @default(200)
+  serviceFee  Int @default(0)
   total       Int
 
-  paymentMethod PaymentMethod
-  paymentStatus PaymentStatus @default(PENDING)
-  paystackRef   String?
+  paymentMethod       PaymentMethod
+  paymentStatus       PaymentStatus @default(PENDING)
+  paystackRef         String?
+  transferNote        String?
+  transferSubmittedAt DateTime?
 
   riderConfirmedAt DateTime?
   buyerConfirmedAt DateTime?
@@ -287,6 +358,9 @@ model Order {
   @@index([buyerId])
   @@index([vendorId])
   @@index([riderId])
+  @@index([pickupPointId])
+  @@index([pickupManagerId])
+  @@index([deliveryType])
   @@index([paymentGroupId])
   @@index([status])
   @@map("orders")

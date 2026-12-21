@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react'
-import { X, ShieldCheck, Star } from 'lucide-react'
+import { X, ShieldCheck, Star, MapPin, Truck } from 'lucide-react'
 import api from '../../lib/axios'
 import useDeliveryLocation from '../../store/deliveryLocationStore'
 import LocationPicker from '../common/LocationPicker'
@@ -187,10 +187,10 @@ export default function ProductExplorer({ product, isOpen, onClose }) {
       longitude: offer.vendor?.longitude,
     })
     const dist = formatDistance(km)
-    if (dist && deliveryLoc) parts.push(`📍 ${dist} from ${deliveryLoc.name}`)
-    if (offer.vendor?.deliveryFee != null) parts.push(`🚚 Delivery ₦${offer.vendor.deliveryFee.toLocaleString()}`)
+    if (dist && deliveryLoc) parts.push(`${dist} from ${deliveryLoc.name}`)
+    if (offer.vendor?.deliveryFee != null) parts.push(`Est. instant from ₦${offer.vendor.deliveryFee.toLocaleString()} · Bulk from ₦150`)
     const d = deliversTo(offer, deliveryLoc?.name)
-    if (d === false) parts.push(`⚠️ May not deliver to ${deliveryLoc.name}`)
+    if (d === false) parts.push(`May not deliver to ${deliveryLoc.name}`)
     return parts.join('  ·  ')
   }
 
@@ -312,11 +312,12 @@ export default function ProductExplorer({ product, isOpen, onClose }) {
           }}>
             {!editingLocation ? (
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-                <p style={{ fontSize: 12, color: '#5A5550', margin: 0, lineHeight: 1.5 }}>
+                <p style={{ fontSize: 12, color: '#5A5550', margin: 0, lineHeight: 1.5, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <MapPin size={13} color="#BE6B1A" style={{ flexShrink: 0 }} />
                   {deliveryLoc ? (
-                    <>📍 Delivering to <strong style={{ color: '#1D1D1D' }}>{deliveryLoc.name}</strong></>
+                    <span>Delivering to <strong style={{ color: '#1D1D1D' }}>{deliveryLoc.name}</strong></span>
                   ) : (
-                    <>📍 Set where you want it delivered to see distances</>
+                    <span>Set where you want it delivered to see distances</span>
                   )}
                 </p>
                 <button
@@ -441,13 +442,15 @@ export default function ProductExplorer({ product, isOpen, onClose }) {
                     </p>
 
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                      <span style={tagStyle('#F7F4EF', '#5A5550')}>
+                      <span style={{ ...tagStyle('#F7F4EF', '#5A5550'), display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <MapPin size={10} color="#BE6B1A" />
                         {distLabel
-                          ? `📍 ${distLabel} away`
-                          : deliveryLoc ? '📍 Distance unknown' : '📍 Set location'}
+                          ? `${distLabel} away`
+                          : deliveryLoc ? 'Distance unknown' : 'Set location'}
                       </span>
-                      <span style={tagStyle('#F7F4EF', '#5A5550')}>
-                        🚚 ₦{(v.deliveryFee ?? 0).toLocaleString()}
+                      <span style={{ ...tagStyle('#F7F4EF', '#5A5550'), display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <Truck size={10} color="#BE6B1A" />
+                        From ₦{(v.deliveryFee ?? 200).toLocaleString()}
                       </span>
                       {r.delivers === true && (
                         <span style={tagStyle('#DCFCE7', '#166534')}>✓ Delivers to you</span>

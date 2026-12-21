@@ -13,6 +13,11 @@ const { cancelExpiredUnpaidOrders } = require('../services/orderExpiry.service')
 const {
   ensureCodes, checkCode, markVerified, regenerateCode, describeCodes,
 } = require('../services/orderCodes.service')
+const {
+  DEFAULT_PICKUP_POINTS, resolveLocationMeta, getBulkSlots,
+  calculateInstantFee, calculateBulkFee, calculateServiceFee,
+} = require('../services/deliveryPricing.service')
+const { sendVerificationCodeEmail } = require('../services/emailService')
 
 class StockError extends Error {}
 
@@ -30,6 +35,7 @@ function roleFor(order, user) {
   if (order.buyerId === user.id) return 'buyer'
   if (user.vendor && order.vendorId === user.vendor.id) return 'vendor'
   if (user.rider && order.riderId === user.rider.id) return 'rider'
+  if (user.pickupManager && order.pickupPointId && order.pickupPointId === user.pickupManager.pickupPointId) return 'pickup_manager'
   if (user.role === 'ADMIN') return 'admin'
   return null
 }
@@ -43,7 +49,9 @@ router.get('/admin/all', authenticate, requireRole('ADMIN'), asyncHandler(async 
   const orders = await prisma.order.findMany({
     include: {
       vendor: { select: { storeName: true, hall: true } },
-      buyer: { select: { fullName: true } },
+      buyer: { select: { fullName: true, email: true } },
+      pickupPoint: { select: { id: true, name: true, zone: true } },
+      paymentGroup: { select: { id: true, status: true, paymentMethod: true, transferNote: true, transferSubmittedAt: true } },
       items: { select: { name: true, quantity: true, price: true, unitLabel: true } },
     },
     orderBy: { createdAt: 'desc' },
@@ -74,6 +82,7 @@ router.get('/vendor/all', authenticate, requireRole('VENDOR'), asyncHandler(asyn
         items: true,
         buyer: { select: { fullName: true, phone: true, hall: true, room: true } },
         rider: { select: { user: { select: { fullName: true, phone: true } } } },
+        pickupPoint: { select: { id: true, name: true, address: true, zone: true } },
       },
       orderBy: { createdAt: 'desc' },
       skip,
@@ -85,12 +94,12 @@ router.get('/vendor/all', authenticate, requireRole('VENDOR'), asyncHandler(asyn
   res.json({ orders, total, page: Number(page), pages: Math.ceil(total / Number(limit)) })
 }))
 
-// GET /api/orders/rider/pool — rider only
+// GET /api/orders/rider/pool — rider only (Instant Delivery orders ready for pickup)
 router.get('/rider/pool', authenticate, requireRole('RIDER'), asyncHandler(async (req, res) => {
   await revertExpiredClaims()
 
   const orders = await prisma.order.findMany({
-    where: { status: 'READY_FOR_PICKUP' },
+    where: { status: 'READY_FOR_PICKUP', deliveryType: 'INSTANT' },
     include: {
       vendor: { select: { storeName: true, hall: true } },
       buyer: { select: { fullName: true, hall: true, room: true } },
@@ -153,24 +162,62 @@ router.get('/group/:id', authenticate, asyncHandler(async (req, res) => {
 
 // POST /api/orders/checkout   (and the older POST /api/orders, which does the same thing)
 // items: [{ productId, unitId?, quantity }]  — products may come from several stores.
-// One order is created per store, all covered by a single payment group.
-// Every order is paid online and held in escrow, so paymentMethod is PAYSTACK or OPAY.
+// Supports INSTANT (direct rider) and BULK (central pickup point + scheduled batch slot).
+// Payment methods: PAYSTACK, BANK_TRANSFER (free escrow), or OPAY.
 async function createCheckout(req, res) {
   const {
     items, deliveryHall, deliveryRoom,
+    deliveryLat, deliveryLng,
+    deliveryType = 'INSTANT',
+    pickupPointId = null,
+    pickupSlot = null,
     recipientName, recipientPhone, paymentMethod,
   } = req.body
 
-  if (!items?.length || !deliveryHall || !recipientName || !recipientPhone || !paymentMethod) {
-    return res.status(400).json({ error: 'items, deliveryHall, recipientName, recipientPhone, and paymentMethod are required.' })
+  const mode = deliveryType === 'BULK' ? 'BULK' : 'INSTANT'
+
+  if (!items?.length || !recipientName || !recipientPhone || !paymentMethod) {
+    return res.status(400).json({ error: 'items, recipientName, recipientPhone, and paymentMethod are required.' })
   }
-  if (!['PAYSTACK', 'OPAY'].includes(paymentMethod)) {
-    return res.status(400).json({ error: 'Please pay online with Paystack or OPay. Your money is held safely in escrow until delivery.' })
+  if (mode === 'INSTANT' && !String(deliveryHall || '').trim()) {
+    return res.status(400).json({ error: 'Please select or enter your delivery location.' })
+  }
+  if (!['PAYSTACK', 'OPAY', 'BANK_TRANSFER'].includes(paymentMethod)) {
+    return res.status(400).json({ error: 'Please pay with Paystack, Bank Transfer (Escrow), or OPay.' })
+  }
+
+  // Validate Bulk Delivery pickup point + batch slot
+  let chosenPickupPoint = null
+  let chosenSlot = null
+  if (mode === 'BULK') {
+    // Ensure default pickup points exist in DB
+    const hubCount = await prisma.pickupPoint.count()
+    if (hubCount === 0) {
+      for (const pt of DEFAULT_PICKUP_POINTS) {
+        await prisma.pickupPoint.upsert({ where: { code: pt.code }, update: {}, create: pt })
+      }
+    }
+
+    if (pickupPointId) {
+      chosenPickupPoint = await prisma.pickupPoint.findFirst({
+        where: { OR: [{ id: pickupPointId }, { code: pickupPointId }], isActive: true },
+      })
+    }
+    if (!chosenPickupPoint) {
+      return res.status(400).json({ error: 'Please select a valid central pickup point for Bulk Delivery.' })
+    }
+
+    const openSlots = getBulkSlots()
+    chosenSlot = openSlots.find(s => s.id === pickupSlot) || openSlots[0]
+    if (!chosenSlot) {
+      return res.status(400).json({ error: 'Please choose an available pickup time slot.' })
+    }
   }
 
   const requested = items.map(i => ({
     productId: i.productId,
     unitId: i.unitId || null,
+    unitLabel: i.unitLabel || null,
     quantity: Number(i.quantity),
   }))
   if (requested.some(i => !i.productId || !Number.isInteger(i.quantity) || i.quantity < 1)) {
@@ -178,46 +225,68 @@ async function createCheckout(req, res) {
   }
 
   const productIds = [...new Set(requested.map(i => i.productId))]
-  const products = await prisma.product.findMany({
-    where: { id: { in: productIds }, isActive: true },
-    include: {
-      units: { where: { isActive: true }, orderBy: { sortOrder: 'asc' } },
-      vendor: { select: { id: true, storeName: true, deliveryFee: true } },
-    },
-  })
+  const [products, dbLocations] = await Promise.all([
+    prisma.product.findMany({
+      where: { id: { in: productIds }, isActive: true },
+      include: {
+        units: { where: { isActive: true }, orderBy: { sortOrder: 'asc' } },
+        vendor: { select: { id: true, storeName: true, hall: true, latitude: true, longitude: true, deliveryFee: true } },
+      },
+    }),
+    prisma.location.findMany({ where: { isActive: true } }),
+  ])
 
   if (products.length !== productIds.length) {
     return res.status(400).json({ error: 'One or more products are unavailable.' })
   }
 
-  // Match every requested line to a real option and price it from that option
+  // Match every requested line to an active option OR legacy product stock/price
   const lines = []
-  const needed = new Map() // unitId -> total quantity wanted
+  const neededUnits = new Map() // unitId -> total quantity wanted
+  const neededLegacy = new Map() // productId -> total quantity wanted (when product has no ProductUnit rows)
+
   for (const item of requested) {
     const product = products.find(p => p.id === item.productId)
-     const rawUnit = item.unitId
-      ? product.units.find(u => u.id === item.unitId)
-      : product.units[0]
 
-    if (!rawUnit) {
-      return res.status(400).json({ error: `${product.name} is no longer sold that way. Please refresh your cart.` })
+    if (product.units && product.units.length > 0) {
+      let rawUnit = item.unitId ? product.units.find(u => u.id === item.unitId) : null
+      if (!rawUnit && item.unitLabel) {
+        const key = String(item.unitLabel).trim().toLowerCase()
+        rawUnit = product.units.find(u => u.label.trim().toLowerCase() === key) || null
+      }
+      if (!rawUnit) rawUnit = product.units.find(u => u.stock > 0) || product.units[0]
+
+      const unit = withDeal(rawUnit)
+      lines.push({ product, unit, legacy: false, quantity: item.quantity })
+      neededUnits.set(unit.id, (neededUnits.get(unit.id) || 0) + item.quantity)
+    } else {
+      const label = String(product.unit || 'Piece').replace(/^per\s+/i, '').trim() || 'Piece'
+      const unit = { id: null, label, price: product.price, stock: product.stock ?? 0 }
+      lines.push({ product, unit, legacy: true, quantity: item.quantity })
+      neededLegacy.set(product.id, (neededLegacy.get(product.id) || 0) + item.quantity)
     }
-
-    // While a deal is running, the order is priced at the deal price
-    const unit = withDeal(rawUnit)
-    lines.push({ product, unit, quantity: item.quantity })
-    needed.set(unit.id, (needed.get(unit.id) || 0) + item.quantity)
   }
 
-  // Friendly stock message before we touch anything
-  for (const [unitId, qty] of needed) {
-    const line = lines.find(l => l.unit.id === unitId)
+  // Friendly stock checks before touching DB
+  for (const [unitId, qty] of neededUnits) {
+    const line = lines.find(l => !l.legacy && l.unit.id === unitId)
     if (line.unit.stock < qty) {
       const left = line.unit.stock
       return res.status(409).json({
         error: left === 0
           ? `${line.product.name} (${line.unit.label}) is out of stock.`
           : `Only ${left} ${line.unit.label} of ${line.product.name} left.`,
+      })
+    }
+  }
+  for (const [productId, qty] of neededLegacy) {
+    const line = lines.find(l => l.legacy && l.product.id === productId)
+    if (line.unit.stock < qty) {
+      const left = line.unit.stock
+      return res.status(409).json({
+        error: left === 0
+          ? `${line.product.name} is out of stock.`
+          : `Only ${left} of ${line.product.name} left.`,
       })
     }
   }
@@ -233,7 +302,18 @@ async function createCheckout(req, res) {
     return res.status(400).json({ error: `You can order from up to ${MAX_STORES_PER_CHECKOUT} stores at once.` })
   }
 
-  const prepared = [...byVendor.values()].map(({ vendor, lines: vendorLines }) => {
+  const effectiveHall = mode === 'BULK'
+    ? chosenPickupPoint.name
+    : String(deliveryHall).trim()
+
+  const buyerMeta = resolveLocationMeta(
+    effectiveHall,
+    mode === 'BULK' ? chosenPickupPoint.latitude : deliveryLat,
+    mode === 'BULK' ? chosenPickupPoint.longitude : deliveryLng,
+    dbLocations
+  )
+
+  const prepared = [...byVendor.values()].map(({ vendor, lines: vendorLines }, stopIdx) => {
     const orderItems = vendorLines.map(({ product, unit, quantity }) => ({
       productId: product.id,
       productUnitId: unit.id,
@@ -243,16 +323,42 @@ async function createCheckout(req, res) {
       quantity,
     }))
     const subtotal = orderItems.reduce((sum, i) => sum + i.price * i.quantity, 0)
-    const deliveryFee = vendor.deliveryFee
-    return { vendor, orderItems, subtotal, deliveryFee, total: subtotal + deliveryFee }
+
+    let deliveryFee
+    let distKm = null
+    if (mode === 'BULK') {
+      const bulkCalc = calculateBulkFee({ pickupPoint: chosenPickupPoint, stopIndex: stopIdx })
+      deliveryFee = bulkCalc.deliveryFee
+    } else {
+      const vendorMeta = resolveLocationMeta(vendor.hall, vendor.latitude, vendor.longitude, dbLocations)
+      const instCalc = calculateInstantFee({
+        vendorMeta,
+        buyerMeta,
+        vendorBaseFee: vendor.deliveryFee,
+        stopIndex: stopIdx,
+      })
+      deliveryFee = instCalc.deliveryFee
+      distKm = instCalc.distanceKm
+    }
+
+    const serviceFee = calculateServiceFee(subtotal, mode)
+    return {
+      vendor,
+      orderItems,
+      subtotal,
+      deliveryFee,
+      serviceFee,
+      distanceKm: distKm,
+      total: subtotal + deliveryFee + serviceFee,
+    }
   })
+
   const groupTotal = prepared.reduce((sum, p) => sum + p.total, 0)
 
   let result
   try {
     result = await prisma.$transaction(async (tx) => {
-      // Take all the stock first. If someone else bought the last one meanwhile, this fails cleanly.
-      for (const [unitId, qty] of needed) {
+      for (const [unitId, qty] of neededUnits) {
         const taken = await tx.productUnit.updateMany({
           where: { id: unitId, isActive: true, stock: { gte: qty } },
           data: { stock: { decrement: qty } },
@@ -261,7 +367,19 @@ async function createCheckout(req, res) {
           throw new StockError('Some items just sold out. Please refresh your cart and try again.')
         }
       }
-      for (const productId of productIds) await syncProductMirror(tx, productId)
+      for (const [productId, qty] of neededLegacy) {
+        const taken = await tx.product.updateMany({
+          where: { id: productId, isActive: true, stock: { gte: qty } },
+          data: { stock: { decrement: qty } },
+        })
+        if (taken.count === 0) {
+          throw new StockError('Some items just sold out. Please refresh your cart and try again.')
+        }
+      }
+
+      for (const productId of productIds) {
+        if (!neededLegacy.has(productId)) await syncProductMirror(tx, productId)
+      }
 
       const group = await tx.paymentGroup.create({
         data: { buyerId: req.user.id, paymentMethod, total: groupTotal },
@@ -274,21 +392,36 @@ async function createCheckout(req, res) {
             orderNumber: generateOrderNumber(),
             buyerId: req.user.id,
             vendorId: p.vendor.id,
-            deliveryHall,
-            deliveryRoom,
+            deliveryType: mode,
+            pickupPointId: mode === 'BULK' ? chosenPickupPoint.id : null,
+            pickupPointName: mode === 'BULK' ? chosenPickupPoint.name : null,
+            pickupSlot: mode === 'BULK' ? chosenSlot.id : null,
+            pickupSlotLabel: mode === 'BULK' ? chosenSlot.label : null,
+            pickupDate: mode === 'BULK' ? chosenSlot.date : null,
+            pickupCutoffAt: mode === 'BULK' ? new Date(chosenSlot.cutoffAt) : null,
+            deliveryHall: effectiveHall,
+            deliveryRoom: mode === 'BULK' ? (chosenPickupPoint.address || deliveryRoom || '') : (deliveryRoom || ''),
+            deliveryLatitude: buyerMeta.latitude,
+            deliveryLongitude: buyerMeta.longitude,
+            distanceKm: p.distanceKm,
             recipientName,
             recipientPhone,
             subtotal: p.subtotal,
             deliveryFee: p.deliveryFee,
+            serviceFee: p.serviceFee,
             total: p.total,
             paymentMethod,
-            paymentStatus: 'PENDING', // becomes HELD_IN_ESCROW only once the payment is verified
+            paymentStatus: 'PENDING',
             paystackRef: null,
             status: 'PLACED',
             paymentGroupId: group.id,
             items: { create: p.orderItems },
           },
-          include: { items: true, vendor: { select: { storeName: true, hall: true } } },
+          include: {
+            items: true,
+            vendor: { select: { storeName: true, hall: true } },
+            pickupPoint: true,
+          },
         })
         orders.push(order)
       }
@@ -303,23 +436,25 @@ async function createCheckout(req, res) {
   const { group, orders } = result
   const stores = orders.map(o => o.vendor.storeName)
 
-  // Tell the buyer. Each store is told once the payment is confirmed.
+  const modeSummary = mode === 'BULK'
+    ? `Bulk Pickup at ${chosenPickupPoint.name} (${chosenSlot.label})`
+    : `Instant Delivery to ${effectiveHall}`
+
   notifyUser(req.user.id, {
     title: orders.length > 1 ? `Orders Placed (${orders.length} stores)` : `Order Placed (${orders[0].orderNumber})`,
     message: orders.length > 1
-      ? `Your orders from ${stores.join(', ')} are waiting for payment. Complete it soon so we can send them to the stores.`
-      : `Your order from ${stores[0]} is waiting for payment. Complete it soon so we can send it to the store.`,
+      ? `Your ${modeSummary} orders from ${stores.join(', ')} are waiting for payment.`
+      : `Your ${modeSummary} order from ${stores[0]} is waiting for payment.`,
     type: 'ORDER',
     link: orders.length > 1 ? '/orders' : `/orders/${orders[0].id}`,
     category: 'orderUpdates',
   }).catch(() => {})
 
-  // `order` (the first one) keeps older screens working
   res.status(201).json({ group, orders, order: orders[0] })
 }
 
-router.post('/checkout', authenticate, requireRole('BUYER', 'VENDOR'), asyncHandler(createCheckout))
-router.post('/', authenticate, requireRole('BUYER', 'VENDOR'), asyncHandler(createCheckout))
+router.post('/checkout', authenticate, requireRole('BUYER', 'VENDOR', 'RIDER', 'PICKUP_MANAGER', 'ADMIN'), asyncHandler(createCheckout))
+router.post('/', authenticate, requireRole('BUYER', 'VENDOR', 'RIDER', 'PICKUP_MANAGER', 'ADMIN'), asyncHandler(createCheckout))
 
 // GET /api/orders — buyer's own orders
 router.get('/', authenticate, asyncHandler(async (req, res) => {
@@ -340,6 +475,7 @@ router.get('/', authenticate, asyncHandler(async (req, res) => {
         items: true,
         vendor: { select: { storeName: true, hall: true, logoUrl: true } },
         rider: { select: { user: { select: { fullName: true, phone: true } } } },
+        pickupPoint: true,
       },
       orderBy: { createdAt: 'desc' },
       skip,
@@ -383,7 +519,7 @@ router.post('/:id/codes/regenerate', authenticate, asyncHandler(async (req, res)
   const kind = role === 'vendor' ? 'pickup' : 'delivery'
   const allowedStatuses = kind === 'pickup'
     ? ['READY_FOR_PICKUP', 'ASSIGNED_TO_RIDER']
-    : ['ASSIGNED_TO_RIDER', 'PICKED_UP']
+    : ['ASSIGNED_TO_RIDER', 'PICKED_UP', 'AT_PICKUP_POINT', 'READY_FOR_PICKUP']
 
   if (!allowedStatuses.includes(order.status)) {
     return res.status(400).json({ error: 'A new code is not needed at this stage.' })
@@ -408,12 +544,14 @@ router.get('/:id', authenticate, asyncHandler(async (req, res) => {
   const order = await prisma.order.findUnique({
     where: { id: req.params.id },
     include: {
-      items: { include: { product: { select: { name: true, images: true } } } },
+      items: { include: { product: { select: { name: true, images: true, unit: true } } } },
       vendor: { select: { storeName: true, hall: true, logoUrl: true, deliveryFee: true, rating: true } },
-      buyer: { select: { fullName: true, phone: true } },
+      buyer: { select: { fullName: true, phone: true, email: true } },
       rider: { select: { user: { select: { fullName: true, phone: true } } } },
+      pickupPoint: true,
+      pickupManager: { select: { user: { select: { fullName: true, phone: true } } } },
       paymentGroup: {
-        select: { id: true, total: true, status: true, _count: { select: { orders: true } } },
+        select: { id: true, total: true, status: true, paymentMethod: true, transferNote: true, transferSubmittedAt: true, _count: { select: { orders: true } } },
       },
     },
   })
@@ -423,9 +561,10 @@ router.get('/:id', authenticate, asyncHandler(async (req, res) => {
   const isBuyer = order.buyerId === req.user.id
   const isVendor = req.user.vendor && order.vendorId === req.user.vendor.id
   const isRider = req.user.rider && order.riderId === req.user.rider.id
+  const isPickupManager = req.user.pickupManager && order.pickupPointId && order.pickupPointId === req.user.pickupManager.pickupPointId
   const isAdmin = req.user.role === 'ADMIN'
 
-  if (!isBuyer && !isVendor && !isRider && !isAdmin) {
+  if (!isBuyer && !isVendor && !isRider && !isPickupManager && !isAdmin) {
     return res.status(403).json({ error: 'Access denied.' })
   }
 
@@ -521,18 +660,26 @@ router.post('/:id/ready-for-pickup', authenticate, requireRole('VENDOR'), asyncH
   // (for the buyer to give the rider) are created now
   await ensureCodes(prisma, order.id)
 
+  const isBulk = order.deliveryType === 'BULK'
   notifyUser(order.buyerId, {
-    title: `Order Ready (${order.orderNumber})`,
-    message: `Your order is ready for pickup and has been assigned to the delivery pool.`,
+    title: isBulk ? `Order Packed for Bulk Batch (${order.orderNumber})` : `Order Ready (${order.orderNumber})`,
+    message: isBulk
+      ? `Your order is packed and scheduled for batch transport to ${order.pickupPointName || order.deliveryHall}${order.pickupSlotLabel ? ` (${order.pickupSlotLabel})` : ''}. We'll notify you once it arrives at the pickup hub.`
+      : `Your order is ready for pickup and has been assigned to the Instant Delivery rider pool.`,
     type: 'ORDER',
     link: `/orders/${order.id}`,
     category: 'orderUpdates',
   }).catch(() => {})
 
-  // Let the riders know there is something to pick up
+  // Notify riders (for Instant) or Pickup Managers (for Bulk)
   notifyRidersOfPickup(order.id)
 
-  res.json({ order: updated, message: 'Order is now in the rider pool. Give the rider your pickup code when they arrive.' })
+  res.json({
+    order: updated,
+    message: isBulk
+      ? `Order marked ready for bulk batch dispatch to ${order.pickupPointName || order.deliveryHall}.`
+      : 'Order is now in the Instant Delivery rider pool. Give the rider your pickup code when they arrive.',
+  })
 }))
 
 // POST /api/orders/:id/cancel — buyer or vendor
@@ -580,12 +727,18 @@ router.post('/:id/cancel', authenticate, asyncHandler(async (req, res) => {
 
       // Put the stock back on the shelf
       for (const item of target.items) {
-        if (!item.productUnitId) continue
-        await tx.productUnit.updateMany({
-          where: { id: item.productUnitId },
-          data: { stock: { increment: item.quantity } },
-        })
-        touched.add(item.productId)
+        if (item.productUnitId) {
+          await tx.productUnit.updateMany({
+            where: { id: item.productUnitId },
+            data: { stock: { increment: item.quantity } },
+          })
+          touched.add(item.productId)
+        } else {
+          await tx.product.updateMany({
+            where: { id: item.productId },
+            data: { stock: { increment: item.quantity } },
+          })
+        }
       }
     }
     for (const productId of touched) await syncProductMirror(tx, productId)
@@ -676,16 +829,29 @@ router.post('/:id/picked-up', authenticate, requireRole('RIDER'), asyncHandler(a
       status: 'PICKED_UP',
       pickedUpAt: new Date(),
     },
+    include: {
+      buyer: { select: { email: true } },
+      code: true,
+    },
   })
   await markVerified(order.id, 'pickup')
 
   notifyUser(order.buyerId, {
     title: `On its way (${order.orderNumber})`,
-    message: `Your order was collected from the store. Keep your delivery code ready and give it to the rider only when you have your items.`,
+    message: `Your order was collected from the store.${updated.code?.deliveryCode ? ` Your 6-digit delivery code is ${updated.code.deliveryCode}.` : ''} Give it to the rider only when you have your items.`,
     type: 'ORDER',
     link: `/orders/${order.id}`,
     category: 'orderUpdates',
   }).catch(() => {})
+
+  if (updated.buyer?.email && updated.code?.deliveryCode) {
+    sendVerificationCodeEmail(updated.buyer.email, {
+      orderNumber: order.orderNumber,
+      code: updated.code.deliveryCode,
+      deliveryType: 'INSTANT',
+      orderId: order.id,
+    }).catch(() => {})
+  }
 
   res.json({ order: updated, message: 'Pickup confirmed. Head to the delivery location and ask the customer for their delivery code.' })
 }))

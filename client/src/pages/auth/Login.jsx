@@ -1,11 +1,22 @@
 import { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Eye, EyeOff } from 'lucide-react'
 import useAuthStore from '../../store/authStore'
 import { useIsMobile } from '../../hooks/useWindowSize'
 import { toast } from '../../store/toastStore'
 
-function GoogleLoginButton() {
+function getPostLoginPath(user, redirectParam) {
+  if (redirectParam && redirectParam.startsWith('/')) return redirectParam
+  if (user?.role === 'VENDOR') {
+    return user.vendor?.onboarded ? '/vendor/dashboard' : '/vendor-onboarding'
+  }
+  if (user?.role === 'RIDER') return '/rider/dashboard'
+  if (user?.role === 'PICKUP_MANAGER') return '/pickup-manager/dashboard'
+  if (user?.role === 'ADMIN') return '/admin/dashboard'
+  return '/'
+}
+
+function GoogleLoginButton({ redirectParam }) {
   const { loginWithGoogle } = useAuthStore()
   const navigate = useNavigate()
   const [loading, setLoading] = useState(false)
@@ -15,16 +26,8 @@ function GoogleLoginButton() {
     setLoading(true)
     try {
       const user = await loginWithGoogle()
-            toast.success('Signed in successfully.')
-      if (user?.role === 'VENDOR') {
-        if (!user.vendor?.onboarded) {
-          navigate('/vendor-onboarding')
-        } else {
-          navigate('/vendor/dashboard')
-        }
-      }
-      else if (user?.role === 'RIDER') navigate('/rider/dashboard')
-      else navigate('/')
+      toast.success('Signed in successfully.')
+      navigate(getPostLoginPath(user, redirectParam))
     } catch (err) {
       console.error(err)
       if (err.code === 'auth/popup-closed-by-user') {
@@ -76,13 +79,16 @@ function GoogleLoginButton() {
 
 export default function Login() {
   const navigate = useNavigate()
-  const { login } = useAuthStore()
+  const [searchParams] = useSearchParams()
+  const redirectParam = searchParams.get('redirect') || ''
+  const { login, resetPassword } = useAuthStore()
   const isMobile = useIsMobile()
 
   const [tab, setTab] = useState('student')
   const [form, setForm] = useState({ email: '', password: '' })
   const [showPassword, setShowPassword] = useState(false)
   const [loading, setLoading] = useState(false)
+  const [resetBusy, setResetBusy] = useState(false)
   const [error, setError] = useState('')
 
   function handleChange(k, v) {
@@ -90,29 +96,34 @@ export default function Login() {
     setError('')
   }
 
+  async function handleForgotPassword() {
+    if (!form.email.trim()) {
+      return setError('Enter your email address above first, then click Forgot password.')
+    }
+    setResetBusy(true)
+    setError('')
+    try {
+      await resetPassword(form.email)
+      toast.success(`Password reset link sent to ${form.email.trim()}. Check your inbox.`)
+    } catch (err) {
+      setError(err.code === 'auth/user-not-found' ? 'No account found with this email.' : 'Could not send reset email. Check your email address.')
+    } finally {
+      setResetBusy(false)
+    }
+  }
+
   async function handleSubmit(e) {
     e.preventDefault()
-    if (!form.email) return setError('Please enter your email.')
+    if (!form.email.trim()) return setError('Please enter your email.')
     if (!form.password) return setError('Please enter your password.')
 
     setLoading(true)
     try {
-      const user = await login({ email: form.email, password: form.password })
-            toast.success('Welcome back! You are now signed in.')
-
-      // Redirect based on role returned from our backend
-      if (user?.role === 'VENDOR') {
-        navigate('/vendor/dashboard')
-      } else if (user?.role === 'RIDER') {
-        navigate('/rider/dashboard')
-      } else if (user?.role === 'ADMIN') {
-        navigate('/admin/dashboard')
-      } else {
-        navigate('/')
-      }
+      const user = await login({ email: form.email.trim(), password: form.password })
+      toast.success('Welcome back! You are now signed in.')
+      navigate(getPostLoginPath(user, redirectParam))
     } catch (err) {
       console.error(err)
-      // Map Firebase error codes to friendly messages
       const code = err.code
       if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
         setError('Incorrect email or password.')
@@ -241,12 +252,18 @@ export default function Login() {
                 }}>
                   PASSWORD
                 </label>
-                <Link to="/forgot-password" style={{
-                  fontSize: 11, color: '#BE6B1A',
-                  textDecoration: 'none', fontWeight: 600,
-                }}>
-                  Forgot password?
-                </Link>
+                <button
+                  type="button"
+                  onClick={handleForgotPassword}
+                  disabled={resetBusy}
+                  style={{
+                    fontSize: 11, color: '#BE6B1A', background: 'none', border: 'none',
+                    padding: 0, cursor: resetBusy ? 'not-allowed' : 'pointer',
+                    fontWeight: 600, fontFamily: 'Inter, sans-serif',
+                  }}
+                >
+                  {resetBusy ? 'Sending…' : 'Forgot password?'}
+                </button>
               </div>
               <div style={{ position: 'relative' }}>
                 <input
@@ -315,7 +332,7 @@ export default function Login() {
           </div>
 
           {/* Google button */}
-          <GoogleLoginButton />
+          <GoogleLoginButton redirectParam={redirectParam} />
         </form>
 
         {/* Footer */}

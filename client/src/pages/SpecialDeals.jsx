@@ -3,14 +3,16 @@ import { Link } from 'react-router-dom'
 import Navbar from '../components/common/Navbar'
 import Footer from '../components/common/Footer'
 import ProductCard from '../components/product/ProductCard'
+import PriceFilterBar from '../components/product/PriceFilterBar'
 import { Spinner } from '../components/common/GlobalLoader'
 import { useIsMobile } from '../hooks/useWindowSize'
 import api from '../lib/axios'
 
 const SORTS = [
-  { id: 'ending', label: 'Ending soon' },
-  { id: 'discount', label: 'Biggest discount' },
-  { id: 'price', label: 'Lowest price' },
+  { value: 'ending', label: 'Ending soon' },
+  { value: 'discount', label: 'Biggest discount' },
+  { value: 'price_asc', label: 'Price: Low to High' },
+  { value: 'price_desc', label: 'Price: High to Low' },
 ]
 
 const PAGE_SIZE = 12
@@ -34,6 +36,8 @@ export default function SpecialDeals() {
   const [pages, setPages] = useState(1)
   const [category, setCategory] = useState('')
   const [sort, setSort] = useState('ending')
+  const [priceMin, setPriceMin] = useState('')
+  const [priceMax, setPriceMax] = useState('')
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState('')
@@ -41,37 +45,53 @@ export default function SpecialDeals() {
   // Start again from page 1 whenever the filter or sort changes
   useEffect(() => {
     let stop = false
-    setLoading(true)
-    setError('')
+    const timer = setTimeout(() => {
+      setLoading(true)
+      setError('')
 
-    api.get('/products/deals', {
-      params: { category: category || undefined, sort, page: 1, limit: PAGE_SIZE },
-      silent: true,
-    })
-      .then(res => {
-        if (stop) return
-        setDeals(res.data.products || [])
-        setCategories(res.data.categories || [])
-        setTotal(res.data.total || 0)
-        setPages(res.data.pages || 1)
-        setPage(1)
+      api.get('/products/deals', {
+        params: {
+          category: category || undefined,
+          sort,
+          ...(priceMin !== '' && { priceMin }),
+          ...(priceMax !== '' && { priceMax }),
+          page: 1,
+          limit: PAGE_SIZE,
+        },
+        silent: true,
       })
-      .catch(() => {
-        if (!stop) setError('Could not load the deals. Please try again.')
-      })
-      .finally(() => {
-        if (!stop) setLoading(false)
-      })
+        .then(res => {
+          if (stop) return
+          setDeals(res.data.products || [])
+          setCategories(res.data.categories || [])
+          setTotal(res.data.total || 0)
+          setPages(res.data.pages || 1)
+          setPage(1)
+        })
+        .catch(() => {
+          if (!stop) setError('Could not load the deals. Please try again.')
+        })
+        .finally(() => {
+          if (!stop) setLoading(false)
+        })
+    }, 200)
 
-    return () => { stop = true }
-  }, [category, sort])
+    return () => { stop = true; clearTimeout(timer) }
+  }, [category, sort, priceMin, priceMax])
 
   async function loadMore() {
     setLoadingMore(true)
     try {
       const next = page + 1
       const res = await api.get('/products/deals', {
-        params: { category: category || undefined, sort, page: next, limit: PAGE_SIZE },
+        params: {
+          category: category || undefined,
+          sort,
+          ...(priceMin !== '' && { priceMin }),
+          ...(priceMax !== '' && { priceMax }),
+          page: next,
+          limit: PAGE_SIZE,
+        },
         silent: true,
       })
       setDeals(prev => [...prev, ...(res.data.products || [])])
@@ -142,20 +162,16 @@ export default function SpecialDeals() {
           </div>
         )}
 
-        {/* Sort */}
-        <div style={{
-          display: 'flex', alignItems: 'center', gap: 8,
-          flexWrap: 'wrap', marginBottom: 20,
-        }}>
-          <span style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.08em', color: '#9C9488' }}>
-            SORT BY
-          </span>
-          {SORTS.map(s => (
-            <button key={s.id} onClick={() => setSort(s.id)} style={chip(sort === s.id)}>
-              {s.label}
-            </button>
-          ))}
-        </div>
+        {/* Price Filter & Sort */}
+        <PriceFilterBar
+          priceMin={priceMin}
+          priceMax={priceMax}
+          onChangePriceMin={setPriceMin}
+          onChangePriceMax={setPriceMax}
+          sort={sort}
+          onChangeSort={setSort}
+          sortOptions={SORTS}
+        />
 
         {/* Results */}
         {loading ? (

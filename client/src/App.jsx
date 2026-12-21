@@ -4,7 +4,7 @@ import useAuthStore from './store/authStore'
 import useCartStore from './store/cartStore'
 import GlobalLoader, { PageLoader } from './components/common/GlobalLoader'
 import Toaster from './components/common/Toaster'
-import { VendorRoute, AuthRoute, RiderRoute, AdminRoute } from './components/common/ProtectedRoute'
+import { VendorRoute, AuthRoute, RiderRoute, PickupManagerRoute, AdminRoute } from './components/common/ProtectedRoute'
 
 const Home = lazy(() => import('./pages/Home'))
 const SpecialDeals = lazy(() => import('./pages/SpecialDeals'))
@@ -40,6 +40,7 @@ const UserSettings = lazy(() => import('./pages/dashboard/UserSettings'))
 const RiderDashboard = lazy(() => import('./pages/rider/RiderDashboard'))
 const RiderHistory = lazy(() => import('./pages/rider/RiderHistory'))
 const RiderEarnings = lazy(() => import('./pages/rider/RiderEarnings'))
+const PickupManagerDashboard = lazy(() => import('./pages/pickup-manager/PickupManagerDashboard'))
 const AdminDashboard = lazy(() => import('./pages/admin/AdminDashboard'))
 const ManageLocations = lazy(() => import('./pages/admin/ManageLocations'))
 
@@ -108,6 +109,9 @@ export default function App() {
           <Route path="/rider/dashboard" element={<RiderRoute><RiderDashboard /></RiderRoute>} />
           <Route path="/rider/history" element={<RiderRoute><RiderHistory /></RiderRoute>} />
           <Route path="/rider/earnings" element={<RiderRoute><RiderEarnings /></RiderRoute>} />
+
+          {/* Pickup Manager */}
+          <Route path="/pickup-manager/dashboard" element={<PickupManagerRoute><PickupManagerDashboard /></PickupManagerRoute>} />
 
           {/* Admin only */}
           <Route path="/admin/dashboard" element={<AdminRoute><AdminDashboard /></AdminRoute>} />

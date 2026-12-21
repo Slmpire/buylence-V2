@@ -1,40 +1,43 @@
 const prisma = require('../src/utils/prisma')
-
-const AREA_CAMPUS = 'OAU Campus'
-const AREA_TOWN = 'Ile-Ife (Off-campus)'
-
-const LOCATIONS = [
-  // Halls of residence
-  { name: 'Awo Hall', area: AREA_CAMPUS, type: 'HALL' },
-  { name: 'Moremi Hall', area: AREA_CAMPUS, type: 'HALL' },
-  { name: 'Fajuyi Hall', area: AREA_CAMPUS, type: 'HALL' },
-  { name: 'Mozambique Hall', area: AREA_CAMPUS, type: 'HALL' },
-  { name: 'Angola Hall', area: AREA_CAMPUS, type: 'HALL' },
-  { name: 'ETF Hall', area: AREA_CAMPUS, type: 'HALL' },
-  { name: 'Awolowo Hall', area: AREA_CAMPUS, type: 'HALL' },
-  { name: 'Akintola Hall', area: AREA_CAMPUS, type: 'HALL' },
-
-  // Other places on campus
-  { name: 'Main Gate', area: AREA_CAMPUS, type: 'GATE' },
-  { name: 'Student Union Building (SUB)', area: AREA_CAMPUS, type: 'LANDMARK' },
-  { name: 'Hezekiah Oluwasanmi Library', area: AREA_CAMPUS, type: 'LANDMARK' },
-  { name: 'Faculty of Technology', area: AREA_CAMPUS, type: 'FACULTY' },
-
-  // Off campus
-  { name: 'Off-Campus (Ile-Ife town)', area: AREA_TOWN, type: 'OFF_CAMPUS' },
-]
+const { DEFAULT_LOCATIONS, DEFAULT_PICKUP_POINTS } = require('../src/services/deliveryPricing.service')
 
 async function main() {
-  console.log('Seeding locations...')
-  for (const loc of LOCATIONS) {
+  console.log('Seeding OAU Campus & Ile-Ife locations with accurate GPS coordinates...')
+  for (const loc of DEFAULT_LOCATIONS) {
+    const { zone, ...data } = loc
     await prisma.location.upsert({
-      where: { name: loc.name },
-      update: {},               // never overwrite edits made by an admin
-      create: loc,
+      where: { name: data.name },
+      update: {
+        latitude: data.latitude,
+        longitude: data.longitude,
+        area: data.area,
+        type: data.type,
+      },
+      create: data,
     })
-    console.log(`  ✓ ${loc.name}`)
+    console.log(`  ✓ ${data.name} (${data.latitude}, ${data.longitude})`)
   }
-  console.log('Done. Add coordinates at /admin/locations.')
+
+  console.log('\nSeeding Central Bulk Delivery Pickup Points (Campus + Mayfair)...')
+  for (const pt of DEFAULT_PICKUP_POINTS) {
+    await prisma.pickupPoint.upsert({
+      where: { code: pt.code },
+      update: {
+        name: pt.name,
+        area: pt.area,
+        zone: pt.zone,
+        address: pt.address,
+        landmark: pt.landmark,
+        latitude: pt.latitude,
+        longitude: pt.longitude,
+        bulkFee: pt.bulkFee,
+      },
+      create: pt,
+    })
+    console.log(`  ✓ ${pt.name} [${pt.zone}] — ₦${pt.bulkFee}`)
+  }
+
+  console.log('\nDone!')
 }
 
 main()

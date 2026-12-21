@@ -107,23 +107,18 @@ export default function Signup() {
 
     setLoading(true)
     try {
+      const cleanedPhone = form.phone.trim()
+      const formattedPhone = cleanedPhone
+        ? (cleanedPhone.startsWith('+') || cleanedPhone.startsWith('0') ? cleanedPhone : `+234${cleanedPhone.replace(/\s+/g, '')}`)
+        : ''
+
       await signup({
-        fullName: form.fullName,
-        email: form.email,
+        fullName: form.fullName.trim(),
+        email: form.email.trim(),
+        phone: formattedPhone,
         password: form.password,
         role: tab === 'vendor' ? 'VENDOR' : 'BUYER',
       })
-
-          // Save the phone number. If this fails the account still exists,
-      // so don't report the whole signup as failed.
-      if (form.phone) {
-        try {
-          const { updateProfile } = useAuthStore.getState()
-          await updateProfile({ fullName: form.fullName, phone: form.phone })
-        } catch (phoneErr) {
-          console.error('Could not save phone number:', phoneErr)
-        }
-      }
 
       const firstName = form.fullName.trim().split(' ')[0]
       if (tab === 'vendor') {

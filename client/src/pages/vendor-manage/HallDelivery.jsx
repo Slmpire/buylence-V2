@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { MapPin, Package, Zap, Clock } from 'lucide-react'
 import VendorLayout from '../../components/vendor/VendorLayout'
 import OrderCodeCard from '../../components/orders/OrderCodeCard'
 import { useIsMobile } from '../../hooks/useWindowSize'
@@ -11,12 +12,13 @@ const STATUS_STYLE = {
   READY_FOR_PICKUP: { label: 'Ready for Pickup', color: '#C2410C', bg: '#FFF7ED' },
   ASSIGNED_TO_RIDER: { label: 'Rider Assigned', color: '#7C3AED', bg: '#F5F3FF' },
   PICKED_UP: { label: 'Picked Up', color: '#7C3AED', bg: '#F5F3FF' },
+  AT_PICKUP_POINT: { label: 'At Pickup Hub', color: '#16A34A', bg: '#F0FDF4' },
   DELIVERED_BY_RIDER: { label: 'Delivered', color: '#16A34A', bg: '#F0FDF4' },
   CONFIRMED_BY_BUYER: { label: 'Completed', color: '#16A34A', bg: '#F0FDF4' },
   CANCELLED: { label: 'Cancelled', color: '#DC2626', bg: '#FEF2F2' },
 }
 
-const ACTIVE_STATUSES = ['PLACED', 'PREPARING', 'READY_FOR_PICKUP', 'ASSIGNED_TO_RIDER', 'PICKED_UP']
+const ACTIVE_STATUSES = ['PLACED', 'PREPARING', 'READY_FOR_PICKUP', 'ASSIGNED_TO_RIDER', 'PICKED_UP', 'AT_PICKUP_POINT']
 
 export default function HallDelivery() {
   const isMobile = useIsMobile()
@@ -178,7 +180,7 @@ export default function HallDelivery() {
                   backgroundColor: '#F7F4EF',
                 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <span style={{ fontSize: 18 }}>📍</span>
+                    <MapPin size={18} color="#BE864B" />
                     <div>
                       <p style={{ fontSize: 14, fontWeight: 800, margin: 0, color: '#1D1D1D' }}>{place}</p>
                       <p style={{ fontSize: 11, color: '#9C9488', margin: 0 }}>
@@ -211,9 +213,17 @@ export default function HallDelivery() {
                       {/* Order header */}
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 10 }}>
                         <div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4, flexWrap: 'wrap' }}>
                             <span style={{ fontSize: 12, fontWeight: 800, color: '#BE864B' }}>
                               {order.orderNumber}
+                            </span>
+                            <span style={{
+                              fontSize: 9, fontWeight: 800, padding: '2px 7px', borderRadius: 4,
+                              backgroundColor: order.deliveryType === 'BULK' ? '#DCFCE7' : '#FFF3E4',
+                              color: order.deliveryType === 'BULK' ? '#166534' : '#9A5B1A',
+                              display: 'inline-flex', alignItems: 'center', gap: 3,
+                            }}>
+                              {order.deliveryType === 'BULK' ? <><Package size={10} /> BULK HUB</> : <><Zap size={10} /> INSTANT</>}
                             </span>
                             <span style={{
                               fontSize: 9, fontWeight: 800, padding: '2px 7px', borderRadius: 4,
@@ -222,6 +232,11 @@ export default function HallDelivery() {
                               {st.label}
                             </span>
                           </div>
+                          {order.deliveryType === 'BULK' && order.pickupSlotLabel && (
+                            <p style={{ fontSize: 11, fontWeight: 700, color: '#166534', margin: '0 0 3px', display: 'flex', alignItems: 'center', gap: 4 }}>
+                              <Clock size={11} /> {order.pickupSlotLabel}
+                            </p>
+                          )}
                           <p style={{ fontSize: 13, fontWeight: 700, margin: '0 0 2px', color: '#1D1D1D' }}>
                             {order.buyer?.fullName || 'Customer'}
                           </p>

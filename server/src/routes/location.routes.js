@@ -4,6 +4,11 @@ const asyncHandler = require('express-async-handler')
 const authenticate = require('../middleware/auth')
 const requireRole = require('../middleware/requireRole')
 const prisma = require('../utils/prisma')
+const {
+  DEFAULT_LOCATIONS, DEFAULT_PICKUP_POINTS, getBulkSlots,
+  resolveLocationMeta, calculateInstantFee, calculateBulkFee,
+  calculateServiceFee, rankPickupPoints,
+} = require('../services/deliveryPricing.service')
 
 const TYPES = ['HALL', 'HOSTEL', 'FACULTY', 'GATE', 'LANDMARK', 'OFF_CAMPUS', 'OTHER']
 
@@ -26,7 +31,7 @@ function validateCoords(latitude, longitude) {
 router.get('/', asyncHandler(async (req, res) => {
   const { area, type, search } = req.query
 
-  const locations = await prisma.location.findMany({
+  const dbLocations = await prisma.location.findMany({
     where: {
       isActive: true,
       ...(area && { area }),
@@ -36,7 +41,117 @@ router.get('/', asyncHandler(async (req, res) => {
     orderBy: [{ area: 'asc' }, { name: 'asc' }],
   })
 
+  // Enrich any DB location missing coordinates with our known OAU/Ile-Ife coordinates
+  const locations = dbLocations.map(l => {
+    if (l.latitude != null && l.longitude != null) return l
+    const fallback = DEFAULT_LOCATIONS.find(d => d.name.toLowerCase() === l.name.toLowerCase())
+    return fallback ? { ...l, latitude: fallback.latitude, longitude: fallback.longitude } : l
+  })
+
   res.json({ locations })
+}))
+
+// GET /api/locations/bulk-slots
+// Public — open daily batch pickup windows (8am, 12pm, 3pm, 6pm) and order cutoffs
+router.get('/bulk-slots', asyncHandler(async (req, res) => {
+  res.json({ slots: getBulkSlots() })
+}))
+
+// POST /api/locations/quote
+// Public — dynamic delivery fee & service fee quote for Instant vs Bulk delivery
+// body: { vendorIds: string[], subtotal: number, deliveryHall, deliveryLat, deliveryLng, deliveryType, pickupPointId }
+router.post('/quote', asyncHandler(async (req, res) => {
+  const {
+    vendorIds = [],
+    subtotal = 0,
+    deliveryHall = '',
+    deliveryLat = null,
+    deliveryLng = null,
+    deliveryType = 'INSTANT',
+    pickupPointId = null,
+  } = req.body || {}
+
+  const uniqueVendorIds = [...new Set((Array.isArray(vendorIds) ? vendorIds : []).filter(Boolean))]
+  const [vendors, dbLocations, dbPickupPoints] = await Promise.all([
+    uniqueVendorIds.length
+      ? prisma.vendor.findMany({
+          where: { id: { in: uniqueVendorIds } },
+          select: { id: true, storeName: true, hall: true, latitude: true, longitude: true, deliveryFee: true },
+        })
+      : [],
+    prisma.location.findMany({ where: { isActive: true } }),
+    prisma.pickupPoint.findMany({ where: { isActive: true } }),
+  ])
+
+  const pickupPoints = dbPickupPoints.length ? dbPickupPoints : DEFAULT_PICKUP_POINTS.map((p, i) => ({ ...p, id: p.code || `default-${i}` }))
+  const buyerMeta = resolveLocationMeta(deliveryHall, deliveryLat, deliveryLng, dbLocations)
+
+  const rankedPoints = buyerMeta.latitude != null && buyerMeta.longitude != null
+    ? rankPickupPoints(pickupPoints, buyerMeta)
+    : pickupPoints.map(p => ({ ...p, distanceKm: null }))
+
+  const chosenPoint =
+    rankedPoints.find(p => p.id === pickupPointId || p.code === pickupPointId) ||
+    rankedPoints[0] ||
+    null
+
+  const vendorList = vendors.length ? vendors : [{ id: 'default', storeName: 'Store', hall: 'Moremi Hall', deliveryFee: 200 }]
+
+  // Calculate BOTH Instant and Bulk totals so UI can display real savings side-by-side
+  const instantBreakdown = vendorList.map((v, idx) => {
+    const vMeta = resolveLocationMeta(v.hall, v.latitude, v.longitude, dbLocations)
+    const calc = calculateInstantFee({
+      vendorMeta: vMeta,
+      buyerMeta,
+      vendorBaseFee: v.deliveryFee,
+      stopIndex: idx,
+    })
+    return {
+      vendorId: v.id,
+      storeName: v.storeName,
+      deliveryFee: calc.deliveryFee,
+      distanceKm: calc.distanceKm,
+      zone: calc.zone,
+    }
+  })
+
+  const bulkBreakdown = vendorList.map((v, idx) => {
+    const calc = calculateBulkFee({ pickupPoint: chosenPoint, stopIndex: idx })
+    return {
+      vendorId: v.id,
+      storeName: v.storeName,
+      deliveryFee: calc.deliveryFee,
+      zone: calc.zone,
+    }
+  })
+
+  const instantDeliveryTotal = instantBreakdown.reduce((s, x) => s + x.deliveryFee, 0)
+  const bulkDeliveryTotal = bulkBreakdown.reduce((s, x) => s + x.deliveryFee, 0)
+  const instantServiceFee = calculateServiceFee(Number(subtotal) || 0, 'INSTANT')
+  const bulkServiceFee = calculateServiceFee(Number(subtotal) || 0, 'BULK')
+
+  const isBulk = deliveryType === 'BULK'
+  const deliveryFee = isBulk ? bulkDeliveryTotal : instantDeliveryTotal
+  const serviceFee = isBulk ? bulkServiceFee : instantServiceFee
+  const bulkSavings = Math.max(0, (instantDeliveryTotal + instantServiceFee) - (bulkDeliveryTotal + bulkServiceFee))
+
+  res.json({
+    deliveryType: isBulk ? 'BULK' : 'INSTANT',
+    zone: buyerMeta.zone,
+    buyerCoords: buyerMeta.latitude != null ? { latitude: buyerMeta.latitude, longitude: buyerMeta.longitude } : null,
+    deliveryFee,
+    serviceFee,
+    breakdown: isBulk ? bulkBreakdown : instantBreakdown,
+    comparison: {
+      instant: { deliveryFee: instantDeliveryTotal, serviceFee: instantServiceFee, totalFees: instantDeliveryTotal + instantServiceFee },
+      bulk: { deliveryFee: bulkDeliveryTotal, serviceFee: bulkServiceFee, totalFees: bulkDeliveryTotal + bulkServiceFee },
+      bulkSavings,
+    },
+    closestPickupPoint: rankedPoints[0] || null,
+    chosenPickupPoint: chosenPoint,
+    pickupPoints: rankedPoints,
+    slots: getBulkSlots(),
+  })
 }))
 
 // GET /api/locations/admin/all

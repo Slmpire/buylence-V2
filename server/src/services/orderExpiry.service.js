@@ -32,12 +32,18 @@ async function cancelExpiredUnpaidOrders() {
 
         const touched = new Set()
         for (const item of order.items) {
-          if (!item.productUnitId) continue
-          await tx.productUnit.updateMany({
-            where: { id: item.productUnitId },
-            data: { stock: { increment: item.quantity } },
-          })
-          touched.add(item.productId)
+          if (item.productUnitId) {
+            await tx.productUnit.updateMany({
+              where: { id: item.productUnitId },
+              data: { stock: { increment: item.quantity } },
+            })
+            touched.add(item.productId)
+          } else {
+            await tx.product.updateMany({
+              where: { id: item.productId },
+              data: { stock: { increment: item.quantity } },
+            })
+          }
         }
         for (const productId of touched) await syncProductMirror(tx, productId)
 

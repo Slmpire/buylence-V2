@@ -1,11 +1,14 @@
 import { useState, useEffect } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Trash2, Plus, Minus, ShoppingBag, ArrowRight, AlertCircle, Bookmark, Store } from 'lucide-react'
+import { Trash2, Plus, Minus, ShoppingBag, ArrowRight, AlertCircle, Bookmark, Store, Package } from 'lucide-react'
 import Navbar from '../../components/common/Navbar'
 import Footer from '../../components/common/Footer'
 import ProductModal from '../../components/product/ProductModal'
 import useCartStore from '../../store/cartStore'
+import useDeliveryLocation from '../../store/deliveryLocationStore'
+import useLocations from '../../hooks/useLocations'
 import { groupByStore } from '../../lib/cartGroups'
+import { getUnitLabel } from '../../lib/pricing'
 import { useIsMobile } from '../../hooks/useWindowSize'
 
 const FALLBACK_IMG =
@@ -42,6 +45,8 @@ export default function Cart() {
   } = useCartStore()
   const navigate = useNavigate()
   const isMobile = useIsMobile()
+  const deliveryLoc = useDeliveryLocation(s => s.location)
+  const { locations } = useLocations()
 
   // The line shown in the popup (null = closed)
   const [viewing, setViewing] = useState(null)
@@ -51,7 +56,11 @@ export default function Cart() {
     refreshCart()
   }, [])
 
-  const { groups, subtotal, delivery, total } = groupByStore(items)
+  const { groups, subtotal, delivery, serviceFee, total } = groupByStore(items, {
+    deliveryType: 'INSTANT',
+    buyerLocation: deliveryLoc,
+    locations,
+  })
   const manyStores = groups.length > 1
 
   const problems = items.filter(i => problemOf(i))
@@ -295,11 +304,9 @@ export default function Cart() {
                                 }}>
                                   {item.name.toUpperCase()}
                                 </p>
-                                {item.unitLabel && (
-                                  <p style={{ fontSize: 11, color: '#7F766B', fontWeight: 600, margin: '0 0 4px' }}>
-                                    {item.unitLabel} · ₦{item.price.toLocaleString()} each
-                                  </p>
-                                )}
+                                <p style={{ fontSize: 11, color: '#7F766B', fontWeight: 600, margin: '0 0 4px' }}>
+                                  ₦{item.price.toLocaleString()} / {getUnitLabel(item).toLowerCase()} · Qty {item.qty}
+                                </p>
                                 <p style={{
                                   fontSize: isMobile ? 14 : 16,
                                   fontWeight: 900, color: 'var(--amber)', margin: 0,
@@ -492,14 +499,21 @@ export default function Cart() {
                 {manyStores ? (
                   groups.map(g => (
                     <div key={g.vendorId} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
-                      <span style={{ color: 'var(--gray-muted)' }}>Delivery · {g.storeName}</span>
+                      <span style={{ color: 'var(--gray-muted)' }}>Est. Instant Delivery · {g.storeName}</span>
                       <span style={{ fontWeight: 600 }}>₦{g.deliveryFee.toLocaleString()}</span>
                     </div>
                   ))
                 ) : (
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
-                    <span style={{ color: 'var(--gray-muted)' }}>Delivery fee</span>
+                    <span style={{ color: 'var(--gray-muted)' }}>Est. Instant Delivery</span>
                     <span style={{ fontWeight: 600 }}>₦{delivery.toLocaleString()}</span>
+                  </div>
+                )}
+
+                {serviceFee > 0 && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
+                    <span style={{ color: 'var(--gray-muted)' }}>Platform service fee</span>
+                    <span style={{ fontWeight: 600 }}>₦{serviceFee.toLocaleString()}</span>
                   </div>
                 )}
 
@@ -507,6 +521,18 @@ export default function Cart() {
                   <span style={{ color: 'var(--gray-muted)' }}>Escrow protection</span>
                   <span style={{ fontWeight: 600, color: '#16A34A' }}>FREE</span>
                 </div>
+              </div>
+
+              <div style={{
+                backgroundColor: '#FFF8F2', border: '1px solid #F0D9C0',
+                borderRadius: 8, padding: '9px 11px', marginBottom: 14,
+                display: 'flex', gap: 7, alignItems: 'flex-start',
+                fontSize: 11.5, color: '#7A4F28', lineHeight: 1.5,
+              }}>
+                <Package size={14} color="#BE6B1A" style={{ flexShrink: 0, marginTop: 1 }} />
+                <span>
+                  Choose <strong>Bulk Pickup</strong> at checkout (8am, 12pm, 3pm, 6pm) to pay as low as <strong>₦150</strong> on campus or <strong>₦250</strong> at Mayfair!
+                </span>
               </div>
 
               <div style={{

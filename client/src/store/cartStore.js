@@ -1,15 +1,16 @@
 import { create } from 'zustand'
 import api from '../lib/axios'
+import { getUnitLabel } from '../lib/pricing'
 
 const CART_PREFIX = 'buylence-cart:'
 const SAVED_PREFIX = 'buylence-saved:'
+const BUYNOW_KEY = 'buylence-buynow'
 const cartKeyFor = (userId) => CART_PREFIX + (userId || 'guest')
 const savedKeyFor = (userId) => SAVED_PREFIX + (userId || 'guest')
 
 // One cart line = one product in one option (e.g. Indomie / Carton)
 const lineKey = (i) => i.key || (i.unitId ? `${i.id}:${i.unitId}` : i.id)
 
-// Make sure every saved line has a key (carts saved before options existed don't)
 function normalize(items) {
   return items.map(i => ({ ...i, key: lineKey(i) }))
 }
@@ -29,6 +30,22 @@ function save(key, items) {
   } catch {}
 }
 
+function loadBuyNow() {
+  try {
+    const raw = JSON.parse(sessionStorage.getItem(BUYNOW_KEY))
+    return raw && raw.id ? raw : null
+  } catch {
+    return null
+  }
+}
+
+function saveBuyNow(item) {
+  try {
+    if (item) sessionStorage.setItem(BUYNOW_KEY, JSON.stringify(item))
+    else sessionStorage.removeItem(BUYNOW_KEY)
+  } catch {}
+}
+
 // Combine two lists, adding up quantities for the same line
 function mergeItems(base, extra) {
   const map = new Map(base.map((i) => [lineKey(i), { ...i }]))
@@ -40,7 +57,6 @@ function mergeItems(base, extra) {
   return [...map.values()]
 }
 
-// Who was signed in last time? (read from the persisted auth store)
 function initialOwner() {
   try {
     return JSON.parse(localStorage.getItem('buylence-auth'))?.state?.user?.id ?? null
@@ -51,7 +67,6 @@ function initialOwner() {
 
 const startOwner = initialOwner()
 
-// One-time migration: carts saved by the very first version go to the current owner
 ;(function migrateLegacyCart() {
   try {
     const raw = localStorage.getItem('buylence-cart')
@@ -65,12 +80,39 @@ const startOwner = initialOwner()
   } catch {}
 })()
 
+function buildCartItem(product, count, unit) {
+  const chosen = unit || (Array.isArray(product.units) ? (product.units.find(u => u.stock > 0) || product.units[0]) : null) || null
+  const key = chosen?.id ? `${product.id}:${chosen.id}` : product.id
+  const unitLabel = getUnitLabel(product, chosen)
+
+  return {
+    key,
+    id: product.id,
+    unitId: chosen?.id || null,
+    unitLabel,
+    name: product.name,
+    price: chosen ? chosen.price : product.price,
+    comparePrice: chosen ? chosen.comparePrice : product.comparePrice,
+    stock: chosen ? chosen.stock : product.stock,
+    images: product.images,
+    img: product.img,
+    unit: product.unit,
+    vendorId: product.vendorId || product.vendor?.id || null,
+    vendor: product.vendor,
+    description: product.description,
+    availableHalls: product.availableHalls,
+    category: product.category,
+    qty: count,
+    unavailable: false,
+  }
+}
+
 const useCartStore = create((set, get) => ({
   items: load(cartKeyFor(startOwner)),
-  saved: load(savedKeyFor(startOwner)), // "saved for later"
-  ownerId: startOwner, // null = guest
+  saved: load(savedKeyFor(startOwner)),
+  buyNowItem: loadBuyNow(),
+  ownerId: startOwner,
 
-  // Called whenever the signed-in account changes (see App.jsx)
   switchOwner: (userId) => {
     const prev = get().ownerId
     if (prev === userId) return
@@ -78,7 +120,6 @@ const useCartStore = create((set, get) => ({
     let items = load(cartKeyFor(userId))
     let saved = load(savedKeyFor(userId))
 
-    // Guest just signed in or signed up: keep what they added as a guest
     if (userId && prev === null) {
       const guestItems = load(cartKeyFor(null))
       const guestSaved = load(savedKeyFor(null))
@@ -95,24 +136,19 @@ const useCartStore = create((set, get) => ({
     set({ ownerId: userId, items, saved })
   },
 
-  // addItem(product, count, unit)
-  //   unit = the chosen option ({ id, label, price, comparePrice, stock }).
-  //   If it is left out, the product's first option is used.
   addItem: (product, count = 1, unit = null) => {
-    const chosen = unit || (Array.isArray(product.units) ? product.units[0] : null) || null
-    const key = chosen?.id ? `${product.id}:${chosen.id}` : product.id
-
-    const existing = get().items.find((i) => lineKey(i) === key)
+    const item = buildCartItem(product, count, unit)
+    const existing = get().items.find((i) => lineKey(i) === item.key)
     if (existing) {
       set({
         items: get().items.map((i) =>
-          lineKey(i) === key
+          lineKey(i) === item.key
             ? {
                 ...i,
                 qty: i.qty + count,
-                // Refresh what we know about this option each time it is added
-                price: chosen ? chosen.price : i.price,
-                stock: chosen ? chosen.stock : i.stock,
+                price: item.price,
+                stock: item.stock,
+                unitLabel: item.unitLabel,
                 unavailable: false,
               }
             : i
@@ -120,31 +156,31 @@ const useCartStore = create((set, get) => ({
       })
       return
     }
-
-    // Only store what we need — avoid non-serializable nested objects
-    const item = {
-      key,
-      id: product.id,
-      unitId: chosen?.id || null,
-      unitLabel: chosen?.label || null,
-      name: product.name,
-      price: chosen ? chosen.price : product.price,
-      comparePrice: chosen ? chosen.comparePrice : product.comparePrice,
-      stock: chosen ? chosen.stock : product.stock,
-      images: product.images,
-      img: product.img,
-      unit: product.unit,
-      vendorId: product.vendorId,
-      vendor: product.vendor,
-      description: product.description,
-      availableHalls: product.availableHalls,
-      category: product.category,
-      qty: count,
-    }
     set({ items: [...get().items, item] })
   },
 
-  // Cart pages pass the line key (item.key)
+  // Buy Now: stages a single item for instant checkout without disturbing the user's cart
+  setBuyNowItem: (product, count = 1, unit = null) => {
+    const item = buildCartItem(product, count, unit)
+    saveBuyNow(item)
+    set({ buyNowItem: item })
+    return item
+  },
+
+  updateBuyNowQty: (qty) => {
+    const current = get().buyNowItem
+    if (!current) return
+    const nextQty = Math.max(1, qty)
+    const next = { ...current, qty: nextQty }
+    saveBuyNow(next)
+    set({ buyNowItem: next })
+  },
+
+  clearBuyNow: () => {
+    saveBuyNow(null)
+    set({ buyNowItem: null })
+  },
+
   removeItem: (key) => set({ items: get().items.filter((i) => lineKey(i) !== key) }),
 
   updateQty: (key, qty) => {
@@ -156,7 +192,6 @@ const useCartStore = create((set, get) => ({
     })
   },
 
-  // Set a line aside for later: it leaves the cart and stops counting toward the total
   saveForLater: (key) => {
     const item = get().items.find((i) => lineKey(i) === key)
     if (!item) return
@@ -166,7 +201,6 @@ const useCartStore = create((set, get) => ({
     })
   },
 
-  // Bring a saved line back into the cart
   moveToCart: (key) => {
     const item = get().saved.find((i) => lineKey(i) === key)
     if (!item) return
@@ -174,62 +208,68 @@ const useCartStore = create((set, get) => ({
       saved: get().saved.filter((i) => lineKey(i) !== key),
       items: mergeItems(get().items, [{ ...item, unavailable: false }]),
     })
-    // Its price or stock may have changed while it was saved
     get().refreshCart()
   },
 
   removeSaved: (key) => set({ saved: get().saved.filter((i) => lineKey(i) !== key) }),
 
-  // Emptying the cart (after a purchase) leaves "saved for later" alone
   clearCart: () => set({ items: [] }),
 
-  // Ask the server for today's price, stock and availability of every cart line
+  // Ask the server for today's price, stock and availability of cart lines (and buyNowItem if present)
   refreshCart: async () => {
     const current = get().items
-    if (current.length === 0) return
+    const buyNow = get().buyNowItem
+    const allLines = [...current, ...(buyNow ? [buyNow] : [])]
+    if (allLines.length === 0) return
 
     try {
       const res = await api.post(
         '/cart/refresh',
-        { items: current.map((i) => ({ key: lineKey(i), id: i.id, unitId: i.unitId })) },
+        {
+          items: allLines.map((i) => ({
+            key: lineKey(i),
+            id: i.id,
+            unitId: i.unitId || null,
+            unitLabel: i.unitLabel || null,
+          })),
+        },
         { silent: true }
       )
       const byKey = new Map((res.data.results || []).map((r) => [r.key, r]))
 
-      let next = get().items.map((i) => {
+      const applyRefresh = (i) => {
         const r = byKey.get(lineKey(i))
-        if (!r) return i // added while we were waiting: leave it alone
-
+        if (!r) return i
         if (r.status !== 'ok') return { ...i, unavailable: true }
 
         const priceChanged = typeof i.price === 'number' && r.price !== i.price
-        const updated = {
+        const nextUnitId = r.unitId || null
+        return {
           ...i,
           unavailable: false,
-          unitId: r.unitId,
-          unitLabel: r.unitLabel,
+          unitId: nextUnitId,
+          unitLabel: r.unitLabel || i.unitLabel || 'piece',
           price: r.price,
           comparePrice: r.comparePrice,
           stock: r.stock,
           priceWas: priceChanged ? i.price : i.priceWas,
-          vendor: i.vendor && r.deliveryFee !== null
-            ? { ...i.vendor, deliveryFee: r.deliveryFee }
-            : i.vendor,
+          vendor: r.vendor
+            ? { ...(i.vendor || {}), ...r.vendor }
+            : (i.vendor && r.deliveryFee !== null ? { ...i.vendor, deliveryFee: r.deliveryFee } : i.vendor),
+          key: nextUnitId ? `${i.id}:${nextUnitId}` : i.id,
         }
-        updated.key = `${i.id}:${r.unitId}`
-        return updated
-      })
+      }
 
-      // An old line without an option may now match one that already exists: merge them
-      next = mergeItems([], next)
-      set({ items: next })
+      const nextItems = mergeItems([], get().items.map(applyRefresh))
+      const nextBuyNow = get().buyNowItem ? applyRefresh(get().buyNowItem) : null
+      saveBuyNow(nextBuyNow)
+      set({ items: nextItems, buyNowItem: nextBuyNow })
     } catch {
-      // Offline or the server is down: keep showing what we have
+      // Offline or server unreachable: keep showing existing cart items
     }
   },
 }))
 
-// Save both lists under the CURRENT owner's keys after every change
 useCartStore.subscribe((state) => {
   save(cartKeyFor(state.ownerId), state.items)
   save(savedKeyFor(state.ownerId), state.saved)

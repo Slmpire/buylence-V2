@@ -4,7 +4,9 @@ import { MapPin, Star, ShieldCheck, Search } from 'lucide-react'
 import Navbar from '../../components/common/Navbar'
 import Footer from '../../components/common/Footer'
 import ProductCard from '../../components/product/ProductCard'
+import PriceFilterBar from '../../components/product/PriceFilterBar'
 import { useIsMobile } from '../../hooks/useWindowSize'
+import { getEffectivePrice, matchesPriceFilter } from '../../lib/pricing'
 import api from '../../lib/axios'
 
 const SORT_OPTIONS = [
@@ -40,6 +42,8 @@ export default function VendorPage() {
 
   const [activeCategory, setActiveCategory] = useState('All')
   const [sort, setSort] = useState('popular')
+  const [priceMin, setPriceMin] = useState('')
+  const [priceMax, setPriceMax] = useState('')
   const [search, setSearch] = useState('')
   const [activeTab, setActiveTab] = useState('products')
 
@@ -105,9 +109,10 @@ export default function VendorPage() {
   const filteredProducts = products
     .filter(p => activeCategory === 'All' || p.category === activeCategory)
     .filter(p => !search || p.name.toLowerCase().includes(search.toLowerCase()))
+    .filter(p => matchesPriceFilter(p, priceMin, priceMax))
     .sort((a, b) => {
-      if (sort === 'price_asc') return a.price - b.price
-      if (sort === 'price_desc') return b.price - a.price
+      if (sort === 'price_asc') return getEffectivePrice(a) - getEffectivePrice(b)
+      if (sort === 'price_desc') return getEffectivePrice(b) - getEffectivePrice(a)
       return 0
     })
 
@@ -282,7 +287,7 @@ export default function VendorPage() {
                 ))}
               </div>
 
-              {/* Search + sort */}
+              {/* Search */}
               <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
                 <div style={{
                   display: 'flex', alignItems: 'center', gap: 8,
@@ -293,31 +298,26 @@ export default function VendorPage() {
                   <input
                     value={search}
                     onChange={e => setSearch(e.target.value)}
-                    placeholder="Search products..."
+                    placeholder="Search store products..."
                     style={{
                       border: 'none', outline: 'none', fontSize: 12,
                       backgroundColor: 'transparent', color: '#1D1D1D',
-                      width: 140, fontFamily: 'Inter, sans-serif',
+                      width: 160, fontFamily: 'Inter, sans-serif',
                     }}
                   />
                 </div>
-                <select
-                  value={sort}
-                  onChange={e => setSort(e.target.value)}
-                  style={{
-                    padding: '8px 12px', border: '1px solid #E4DDD3',
-                    borderRadius: 8, fontSize: 12, fontWeight: 600,
-                    backgroundColor: 'white', cursor: 'pointer',
-                    outline: 'none', color: '#1D1D1D',
-                    fontFamily: 'Inter, sans-serif',
-                  }}
-                >
-                  {SORT_OPTIONS.map(o => (
-                    <option key={o.value} value={o.value}>{o.label}</option>
-                  ))}
-                </select>
               </div>
             </div>
+
+            <PriceFilterBar
+              priceMin={priceMin}
+              priceMax={priceMax}
+              onChangePriceMin={setPriceMin}
+              onChangePriceMax={setPriceMax}
+              sort={sort}
+              onChangeSort={setSort}
+              sortOptions={SORT_OPTIONS}
+            />
 
             <p style={{ fontSize: 12, color: '#9C9488', marginBottom: 16 }}>
               Showing <strong style={{ color: '#1D1D1D' }}>{filteredProducts.length}</strong> products
