@@ -318,6 +318,11 @@ export default function Checkout() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [step, setStep] = useState('form')
+  // Require explicit confirmation whenever a previous saved location is pre-filled,
+  // because the buyer might not be at that location for this new order.
+  const hasPrefilledLocation = Boolean(savedLocation?.name || user?.hall)
+  const [locationConfirmed, setLocationConfirmed] = useState(!hasPrefilledLocation)
+  const [editingLocation, setEditingLocation] = useState(!hasPrefilledLocation)
 
   // Refresh cart stock/prices on mount
   useEffect(() => {
@@ -457,25 +462,40 @@ export default function Checkout() {
   }
 
   function handleLocationChange(loc) {
-    setForm(p => ({
-      ...p,
-      hall: loc.name,
-      latitude: loc.latitude ?? null,
-      longitude: loc.longitude ?? null,
-    }))
-    if (loc.name) setDeliveryLoc(loc)
+    setForm(p => {
+      const next = {
+        ...p,
+        hall: loc.name,
+        latitude: loc.latitude ?? null,
+        longitude: loc.longitude ?? null,
+      }
+      // When in Bulk mode and buyer types/selects a place with coords, auto-pick its closest hub
+      if (p.deliveryType === 'BULK' && loc.latitude != null && loc.longitude != null) {
+        const ranked = rankPickupPoints(pickupPoints, { latitude: loc.latitude, longitude: loc.longitude })
+        if (ranked[0]) next.pickupPointId = ranked[0].id || ranked[0].code
+      }
+      return next
+    })
+    if (loc.name && loc.name.trim()) {
+      setDeliveryLoc(loc)
+      setLocationConfirmed(true)
+    } else {
+      setLocationConfirmed(false)
+    }
     setError('')
   }
 
   async function detectClosestHub() {
     setGpsBusy(true)
-    setGpsMsg('Verifying your GPS location…')
+    setGpsMsg('Requesting location access…')
     setError('')
     try {
       const result = await getVerifiedCurrentLocation(locations, setGpsMsg)
       const ranked = rankPickupPoints(pickupPoints, { latitude: result.latitude, longitude: result.longitude })
       const nearest = ranked[0]
       setDeliveryLoc(result)
+      setLocationConfirmed(true)
+      setEditingLocation(true)
       setForm(prev => ({
         ...prev,
         hall: result.name,
@@ -487,7 +507,7 @@ export default function Checkout() {
         ? `Location verified! Closest hub: ${nearest.name}${nearest.distanceKm != null ? ` (${formatDistance(nearest.distanceKm)})` : ''}.`
         : 'Location verified!')
     } catch (err) {
-      setError(err.message || 'Could not detect your location. Tap any hub on the map instead.')
+      setError(err.message || 'Could not detect your location. Type your area or tap any hub on the map.')
     } finally {
       setGpsBusy(false)
       setGpsMsg('')
@@ -502,8 +522,11 @@ export default function Checkout() {
   function handleReview() {
     if (!form.fullName.trim()) return setError('Please enter your full name.')
     if (!form.phone.trim()) return setError('Please enter your phone number.')
-    if (form.deliveryType === 'INSTANT' && !form.hall.trim()) {
-      return setError('Please select or verify your delivery location.')
+    if (form.deliveryType === 'INSTANT') {
+      if (!form.hall.trim()) return setError('Please type or select your delivery location.')
+      if (!locationConfirmed) {
+        return setError('Please confirm your delivery location for this order, or change it if you are somewhere else.')
+      }
     }
     if (form.deliveryType === 'BULK' && !selectedPoint) {
       return setError('Please select a central Pickup Point for Bulk Delivery.')
@@ -805,16 +828,89 @@ export default function Checkout() {
                   {/* INSTANT DELIVERY DETAILS */}
                   {form.deliveryType === 'INSTANT' ? (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                      <LocationPicker
-                        value={form.hall}
-                        latitude={form.latitude}
-                        longitude={form.longitude}
-                        onChange={handleLocationChange}
-                        label="INSTANT DELIVERY LOCATION"
-                        placeholder="Choose hall, faculty, or off-campus area..."
-                        inputStyle={inp}
-                        labelStyle={lbl}
-                      />
+                      {/* Explicit confirmation prompt if a previous saved location is pre-filled */}
+                      {!locationConfirmed && form.hall ? (
+                        <div style={{
+                          backgroundColor: '#FFFBEB', border: '1.5px solid #F59E0B',
+                          borderRadius: 12, padding: '14px 16px',
+                        }}>
+                          <p style={{ fontSize: 10.5, fontWeight: 800, letterSpacing: '0.08em', color: '#B45309', margin: '0 0 4px' }}>
+                            CONFIRM LOCATION FOR THIS ORDER
+                          </p>
+                          <p style={{ fontSize: 13, color: '#1D1D1D', margin: '0 0 12px', lineHeight: 1.5 }}>
+                            Your last saved location is <strong>{form.hall}</strong>. Are you receiving this order there?
+                          </p>
+                          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                            <button
+                              type="button"
+                              onClick={() => { setLocationConfirmed(true); setEditingLocation(false); setError('') }}
+                              style={{
+                                padding: '9px 14px', borderRadius: 8, border: 'none',
+                                backgroundColor: '#16A34A', color: 'white',
+                                fontSize: 12, fontWeight: 800, cursor: 'pointer',
+                                display: 'inline-flex', alignItems: 'center', gap: 5,
+                                fontFamily: 'Inter, sans-serif',
+                              }}
+                            >
+                              <CheckCircle2 size={14} /> Yes, deliver to {form.hall}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => { setEditingLocation(true); setLocationConfirmed(false) }}
+                              style={{
+                                padding: '9px 14px', borderRadius: 8,
+                                border: '1.5px solid #BE6B1A', backgroundColor: 'white',
+                                color: '#9A5412', fontSize: 12, fontWeight: 700,
+                                cursor: 'pointer', fontFamily: 'Inter, sans-serif',
+                              }}
+                            >
+                              No, type / locate another place
+                            </button>
+                          </div>
+                        </div>
+                      ) : locationConfirmed && !editingLocation && form.hall ? (
+                        <div style={{
+                          backgroundColor: '#F0FDF4', border: '1px solid #BBF7D0',
+                          borderRadius: 10, padding: '12px 14px',
+                          display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10,
+                        }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <CheckCircle2 size={16} color="#16A34A" />
+                            <div>
+                              <p style={{ fontSize: 10, fontWeight: 800, color: '#166534', margin: 0, letterSpacing: '0.06em' }}>
+                                CONFIRMED FOR THIS ORDER
+                              </p>
+                              <p style={{ fontSize: 13.5, fontWeight: 800, color: '#1D1D1D', margin: 0 }}>
+                                {form.hall}
+                              </p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setEditingLocation(true)}
+                            style={{
+                              background: 'none', border: 'none', cursor: 'pointer',
+                              fontSize: 12, fontWeight: 800, color: '#BE6B1A', fontFamily: 'Inter, sans-serif',
+                            }}
+                          >
+                            Change
+                          </button>
+                        </div>
+                      ) : null}
+
+                      {editingLocation && (
+                        <LocationPicker
+                          value={form.hall}
+                          latitude={form.latitude}
+                          longitude={form.longitude}
+                          onChange={handleLocationChange}
+                          label="TYPE DELIVERY LOCATION OR USE CURRENT GPS"
+                          placeholder="Type any hall, hostel, street or area (e.g. Moremi Hall, Mayfair, Road 7)..."
+                          inputStyle={inp}
+                          labelStyle={lbl}
+                        />
+                      )}
+
                       <div>
                         <label style={lbl}>ROOM / BLOCK / DIRECTIONS (OPTIONAL)</label>
                         <input
@@ -826,40 +922,27 @@ export default function Checkout() {
                       </div>
                     </div>
                   ) : (
-                    /* BULK DELIVERY: CLOSEST PICKUP POINT + MAP + TIME SLOTS */
+                    /* BULK DELIVERY: FLEXIBLE LOCATION + CLOSEST PICKUP POINT + MAP + TIME SLOTS */
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                      {/* GPS Closest Hub Finder */}
+                      {/* Flexible location input OR GPS so buyers can find the closest hub even when ordering ahead from elsewhere */}
                       <div style={{
-                        display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                        flexWrap: 'wrap', gap: 10,
                         backgroundColor: '#FAF8F5', border: '1px solid #E8E1D7',
-                        borderRadius: 10, padding: '10px 12px',
+                        borderRadius: 10, padding: '12px 14px',
                       }}>
-                        <div style={{ fontSize: 12, color: '#5A5550' }}>
-                          {form.latitude != null ? (
-                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: '#166534', fontWeight: 700 }}>
-                              <CheckCircle2 size={14} /> Showing pickup hubs nearest to {form.hall || 'your GPS location'}
-                            </span>
-                          ) : (
-                            <span>Verify your current location to auto-pick the closest Pickup Hub</span>
-                          )}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={detectClosestHub}
-                          disabled={gpsBusy}
-                          style={{
-                            display: 'inline-flex', alignItems: 'center', gap: 6,
-                            padding: '7px 12px', borderRadius: 8,
-                            border: '1.5px solid #16A34A', backgroundColor: 'white',
-                            color: '#166534', fontSize: 11.5, fontWeight: 800,
-                            cursor: gpsBusy ? 'not-allowed' : 'pointer',
-                            fontFamily: 'Inter, sans-serif',
-                          }}
-                        >
-                          <Crosshair size={13} />
-                          {gpsBusy ? (gpsMsg || 'Locating…') : 'Find Closest Hub'}
-                        </button>
+                        <LocationPicker
+                          value={form.hall}
+                          latitude={form.latitude}
+                          longitude={form.longitude}
+                          onChange={handleLocationChange}
+                          label="YOUR AREA FOR PICKUP (TYPE ANY LOCATION OR USE GPS)"
+                          placeholder="Not there right now? Type where you'll be (e.g. Mayfair, Awo Hall)..."
+                          showMapToggle={false}
+                          inputStyle={inp}
+                          labelStyle={lbl}
+                        />
+                        <p style={{ fontSize: 11, color: '#7F766B', margin: '8px 0 0', lineHeight: 1.5 }}>
+                          We rank pickup hubs closest to the location above — or simply tap any central hub below.
+                        </p>
                       </div>
 
                       {/* Interactive Campus + Mayfair Map */}

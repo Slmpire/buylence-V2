@@ -1,4 +1,4 @@
-// Geographic utilities, verified browser GPS acquisition, and free OSM reverse geocoding.
+// Geographic utilities, reliable browser GPS acquisition, and free OSM search/reverse geocoding.
 
 export const OAU_CENTER = { latitude: 7.5180, longitude: 4.5210 }
 
@@ -38,7 +38,6 @@ export const KNOWN_LOCATIONS = [
 ]
 
 // Straight-line distance in kilometres between two { latitude, longitude } points.
-// Returns null if either point is missing coordinates.
 export function distanceKm(a, b) {
   if (!a || !b) return null
   const values = [Number(a.latitude), Number(a.longitude), Number(b.latitude), Number(b.longitude)]
@@ -81,7 +80,7 @@ export function findNearestKnownLocation(coords, locations = KNOWN_LOCATIONS) {
   return best ? { location: best, distanceKm: bestDist } : null
 }
 
-// Free OpenStreetMap Nominatim reverse geocoding (no API key required)
+// Free OpenStreetMap Nominatim reverse geocoding (coordinates -> readable address)
 export async function reverseGeocode(latitude, longitude) {
   try {
     const controller = new AbortController()
@@ -100,7 +99,6 @@ export async function reverseGeocode(latitude, longitude) {
       addr.building || addr.amenity || addr.road || addr.neighbourhood || addr.suburb,
       addr.town || addr.city || addr.county,
     ].filter(Boolean)
-    // Deduplicate adjacent identical tokens
     const unique = [...new Set(parts.map(s => String(s).trim()))]
     if (unique.length > 0) return unique.slice(0, 2).join(', ')
     if (data?.display_name) return data.display_name.split(',').slice(0, 2).join(',').trim()
@@ -110,81 +108,138 @@ export async function reverseGeocode(latitude, longitude) {
   }
 }
 
+// Free OpenStreetMap Nominatim forward search (typed address -> matching places with coordinates)
+// Biased around OAU / Ile-Ife, Nigeria so local results appear first.
+export async function searchRemotePlaces(query) {
+  const q = String(query || '').trim()
+  if (q.length < 3) return []
+  try {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 4500)
+    const biasedQuery = /ile.?ife|oau|osun/i.test(q) ? q : `${q}, Ile-Ife, Nigeria`
+    const url =
+      `https://nominatim.openstreetmap.org/search?format=jsonv2&q=${encodeURIComponent(biasedQuery)}` +
+      `&countrycodes=ng&viewbox=4.44,7.58,4.62,7.44&bounded=0&limit=5`
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: { Accept: 'application/json' },
+    })
+    clearTimeout(timer)
+    if (!res.ok) return []
+    const list = await res.json()
+    if (!Array.isArray(list)) return []
+    return list.map((item, idx) => {
+      const shortName = item.name || item.display_name?.split(',')[0] || q
+      const subArea = item.display_name?.split(',').slice(1, 3).join(',').trim() || 'Ile-Ife'
+      return {
+        id: `osm-${item.place_id || idx}`,
+        name: shortName,
+        area: subArea,
+        latitude: Number(Number(item.lat).toFixed(6)),
+        longitude: Number(Number(item.lon).toFixed(6)),
+        remote: true,
+      }
+    })
+  } catch {
+    return []
+  }
+}
+
+// Single-shot getCurrentPosition promise wrapper
+function requestPosition(options) {
+  return new Promise((resolve, reject) => {
+    navigator.geolocation.getCurrentPosition(resolve, reject, options)
+  })
+}
+
 /**
- * Acquire a high-accuracy, verified browser GPS location.
- * Uses watchPosition to refine accuracy (rejecting stale cached fixes), then
- * resolves a verified human-readable location name via campus match + OSM reverse geocoding.
+ * Reliable browser GPS location acquisition:
+ * 1. Checks secure context & permission state so users get clear actionable feedback.
+ * 2. Calls getCurrentPosition FIRST (reliably triggers the native browser permission prompt on all devices).
+ * 3. Automatically falls back from high-accuracy GPS to standard Wi-Fi/network location if GPS times out
+ *    or is unavailable indoors / on desktop laptops.
+ * 4. Snaps to nearest known OAU landmark within 250m OR reverse-geocodes via free OpenStreetMap Nominatim.
  */
 export async function getVerifiedCurrentLocation(locationsList = KNOWN_LOCATIONS, onStatus = () => {}) {
-  if (typeof navigator === 'undefined' || !navigator.geolocation) {
-    throw new Error('Your browser does not support location services. Please select or pin your location on the map.')
+  if (typeof window !== 'undefined' && !window.isSecureContext && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1') {
+    throw new Error('Location access requires HTTPS. Please type your location or pin it on the map.')
   }
 
-  onStatus('Requesting GPS permission…')
+  if (typeof navigator === 'undefined' || !navigator.geolocation) {
+    throw new Error('Your browser does not support automatic location. Type your location or tap the map instead.')
+  }
 
-  const bestFix = await new Promise((resolve, reject) => {
-    let best = null
-    let settled = false
-    let watchId = null
-
-    const finish = (pos) => {
-      if (settled) return
-      settled = true
-      if (watchId !== null) navigator.geolocation.clearWatch(watchId)
-      clearTimeout(maxTimer)
-      resolve(pos)
-    }
-
-    const fail = (err) => {
-      if (settled) return
-      if (best) return finish(best)
-      settled = true
-      if (watchId !== null) navigator.geolocation.clearWatch(watchId)
-      clearTimeout(maxTimer)
-      if (err?.code === 1) {
-        reject(new Error('Location permission was denied. Enable GPS/Location in your browser settings or pick a point on the map.'))
-      } else if (err?.code === 2) {
-        reject(new Error('GPS signal unavailable right now. Move near a window or pick your spot on the map.'))
-      } else {
-        reject(new Error('Location check timed out. Try again or pick your exact spot on the map.'))
+  // Check if browser permission was previously blocked so we can tell the user clearly
+  try {
+    if (navigator.permissions?.query) {
+      const perm = await navigator.permissions.query({ name: 'geolocation' })
+      if (perm.state === 'denied') {
+        throw new Error('Location access is blocked in your browser. Click the lock/site-settings icon in the address bar to allow Location, or simply type your address below.')
       }
     }
+  } catch (err) {
+    if (err?.message?.includes('blocked in your browser')) throw err
+  }
 
-    // Refine for up to 5.5s so laptops/phones lock onto a tighter fix
-    const maxTimer = setTimeout(() => {
-      if (best) finish(best)
-      else {
-        // Fallback single-shot with looser accuracy if high accuracy didn't respond in time
-        navigator.geolocation.getCurrentPosition(
-          (pos) => finish(pos),
-          (err) => fail(err),
-          { enableHighAccuracy: false, timeout: 6000, maximumAge: 30000 }
-        )
+  onStatus('Requesting location access…')
+
+  let bestFix = null
+  try {
+    // Primary attempt: High-accuracy GPS (triggers native permission prompt immediately)
+    bestFix = await requestPosition({
+      enableHighAccuracy: true,
+      timeout: 8000,
+      maximumAge: 0,
+    })
+  } catch (highAccErr) {
+    // Permission explicitly denied by user
+    if (highAccErr?.code === 1) {
+      throw new Error('Location permission was denied. Allow location access in your browser or type your address below.')
+    }
+
+    // Fallback: Standard Wi-Fi / Network positioning (critical for laptops & indoor phones)
+    onStatus('Using network location…')
+    try {
+      bestFix = await requestPosition({
+        enableHighAccuracy: false,
+        timeout: 9000,
+        maximumAge: 60000,
+      })
+    } catch (fallbackErr) {
+      if (fallbackErr?.code === 1) {
+        throw new Error('Location permission was denied. Allow location access or type your address below.')
       }
-    }, 5500)
+      throw new Error('Could not detect your GPS signal right now. Please type your location below or tap the map.')
+    }
+  }
 
-    watchId = navigator.geolocation.watchPosition(
-      (pos) => {
-        const acc = pos.coords.accuracy
-        if (!best || acc < best.coords.accuracy) {
-          best = pos
-          onStatus(`Refining location (±${Math.round(acc)}m)…`)
-        }
-        // Good enough lock — finish immediately
-        if (acc <= 45) finish(pos)
-      },
-      (err) => {
-        if (err.code === 1) fail(err)
-      },
-      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
-    )
-  })
+  // If accuracy is coarse (> 90m), try a quick 2.5s refinement without risking failure
+  if (bestFix.coords.accuracy > 90) {
+    onStatus(`Refining accuracy (±${Math.round(bestFix.coords.accuracy)}m)…`)
+    bestFix = await new Promise((resolve) => {
+      let currentBest = bestFix
+      const done = () => {
+        if (watchId !== null) navigator.geolocation.clearWatch(watchId)
+        clearTimeout(t)
+        resolve(currentBest)
+      }
+      const t = setTimeout(done, 2500)
+      const watchId = navigator.geolocation.watchPosition(
+        (pos) => {
+          if (pos.coords.accuracy < currentBest.coords.accuracy) currentBest = pos
+          if (pos.coords.accuracy <= 45) done()
+        },
+        () => done(),
+        { enableHighAccuracy: true, maximumAge: 0 }
+      )
+    })
+  }
 
   const latitude = Number(bestFix.coords.latitude.toFixed(6))
   const longitude = Number(bestFix.coords.longitude.toFixed(6))
   const accuracy = Math.round(bestFix.coords.accuracy)
 
-  onStatus('Verifying address…')
+  onStatus('Finding your address…')
 
   const mergedKnown = [
     ...(Array.isArray(locationsList) ? locationsList : []),
@@ -192,7 +247,6 @@ export async function getVerifiedCurrentLocation(locationsList = KNOWN_LOCATIONS
   ]
   const nearest = findNearestKnownLocation({ latitude, longitude }, mergedKnown)
 
-  // If within 250m of a known OAU hall/landmark/area, snap cleanly to its verified name
   let resolvedName = ''
   let matchedLocation = null
   if (nearest && nearest.distanceKm <= 0.25) {
@@ -202,10 +256,10 @@ export async function getVerifiedCurrentLocation(locationsList = KNOWN_LOCATIONS
     const geocoded = await reverseGeocode(latitude, longitude)
     if (geocoded) {
       resolvedName = geocoded
-    } else if (nearest && nearest.distanceKm <= 3.0) {
+    } else if (nearest && nearest.distanceKm <= 4.0) {
       resolvedName = `Near ${nearest.location.name} (${formatDistance(nearest.distanceKm)})`
     } else {
-      resolvedName = `Pinned Location (${latitude.toFixed(4)}, ${longitude.toFixed(4)})`
+      resolvedName = `My Location (${latitude.toFixed(4)}, ${longitude.toFixed(4)})`
     }
   }
 
