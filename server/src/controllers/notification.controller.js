@@ -167,7 +167,7 @@ async function updatePreferences(req, res) {
 /**
  * Helper to create an in-app notification & conditionally send an email
  */
-async function notifyUser(userId, { title, message, type = 'INFO', link, category = 'orderUpdates' }) {
+async function notifyUser(userId, { title, message, type = 'INFO', link, category = 'orderUpdates', skipEmail = false }) {
   try {
     const notif = await prisma.notification.create({
       data: {
@@ -179,17 +179,19 @@ async function notifyUser(userId, { title, message, type = 'INFO', link, categor
       },
     })
 
-    // Check user preference before sending email
-    const prefs = await prisma.notificationPreference.findUnique({ where: { userId } })
-    const user = await prisma.user.findUnique({ where: { id: userId } })
+    if (!skipEmail) {
+      // Check user preference before sending email
+      const prefs = await prisma.notificationPreference.findUnique({ where: { userId } })
+      const user = await prisma.user.findUnique({ where: { id: userId } })
 
-    const shouldSendEmail = !prefs || prefs[category] !== false
+      const shouldSendEmail = !prefs || prefs[category] !== false
 
-    if (user?.email && shouldSendEmail) {
-      const { sendOrderStatusEmail } = require('../services/emailService')
-      sendOrderStatusEmail(user.email, title, message, link).catch(err =>
-        console.error('Failed sending order email:', err.message)
-      )
+      if (user?.email && shouldSendEmail) {
+        const { sendOrderStatusEmail } = require('../services/emailService')
+        sendOrderStatusEmail(user.email, title, message, link).catch(err =>
+          console.error('Failed sending order email:', err.message)
+        )
+      }
     }
 
     return notif

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ArrowLeft, Eye, EyeOff, Trash2, ChevronRight } from 'lucide-react'
 import Navbar from '../../components/common/Navbar'
@@ -6,11 +6,31 @@ import Footer from '../../components/common/Footer'
 import useAuthStore from '../../store/authStore'
 import { useIsMobile } from '../../hooks/useWindowSize'
 import { auth } from '../../lib/firebase'
+import api from '../../lib/axios'
+import { toast } from '../../store/toastStore'
 import {
   updatePassword,
   reauthenticateWithCredential,
   EmailAuthProvider,
 } from 'firebase/auth'
+
+function SettingsSection({ title, subtitle, isMobile, children }) {
+  return (
+    <div style={{
+      backgroundColor: 'white', border: '1px solid rgba(0,0,0,0.07)',
+      borderRadius: 14, padding: isMobile ? '18px 16px' : '24px 26px',
+      marginBottom: 14,
+    }}>
+      <div style={{ marginBottom: 16 }}>
+        <h2 style={{ fontSize: isMobile ? 14 : 15, fontWeight: 800, margin: '0 0 4px', color: '#1D1D1D' }}>
+          {title}
+        </h2>
+        {subtitle && <p style={{ fontSize: 12, color: '#9C9488', margin: 0 }}>{subtitle}</p>}
+      </div>
+      {children}
+    </div>
+  )
+}
 
 function Toggle({ value, onChange }) {
   return (
@@ -47,9 +67,27 @@ export default function UserSettings() {
     orderUpdates: true, flashDeals: true, vendorMessages: false,
     weeklyDigest: true, marketingEmails: false,
   })
+  const [savingPrefs, setSavingPrefs] = useState(false)
   const [privacy, setPrivacy] = useState({
     showOrderHistory: false, allowVendorContact: true,
   })
+
+  // Load real notification preferences from backend
+  useEffect(() => {
+    api.get('/notifications/preferences', { silent: true })
+      .then(res => {
+        if (res.data) {
+          setNotifications({
+            orderUpdates: res.data.orderUpdates ?? true,
+            flashDeals: res.data.flashDeals ?? true,
+            vendorMessages: res.data.vendorMessages ?? false,
+            weeklyDigest: res.data.weeklyDigest ?? true,
+            marketingEmails: res.data.marketingEmails ?? false,
+          })
+        }
+      })
+      .catch(() => {})
+  }, [])
 
   const inp = {
     width: '100%', padding: '11px 14px',
@@ -59,7 +97,20 @@ export default function UserSettings() {
     boxSizing: 'border-box', fontFamily: 'Inter, sans-serif', color: '#2B2B2B',
   }
 
-  function toggleNotif(key) { setNotifications(p => ({ ...p, [key]: !p[key] })) }
+  async function toggleNotif(key) {
+    const next = { ...notifications, [key]: !notifications[key] }
+    setNotifications(next)
+    setSavingPrefs(true)
+    try {
+      await api.put('/notifications/preferences', next)
+      toast.success('Notification preference saved & emailed.')
+    } catch (err) {
+      setNotifications(notifications)
+      toast.error(err.response?.data?.error || 'Could not save notification preference.')
+    } finally {
+      setSavingPrefs(false)
+    }
+  }
   function togglePrivacy(key) { setPrivacy(p => ({ ...p, [key]: !p[key] })) }
 
   async function handlePasswordSave() {
@@ -99,24 +150,6 @@ export default function UserSettings() {
     }
   }
 
-  function Section({ title, subtitle, children }) {
-    return (
-      <div style={{
-        backgroundColor: 'white', border: '1px solid rgba(0,0,0,0.07)',
-        borderRadius: 14, padding: isMobile ? '18px 16px' : '24px 26px',
-        marginBottom: 14,
-      }}>
-        <div style={{ marginBottom: 16 }}>
-          <h2 style={{ fontSize: isMobile ? 14 : 15, fontWeight: 800, margin: '0 0 4px', color: '#1D1D1D' }}>
-            {title}
-          </h2>
-          {subtitle && <p style={{ fontSize: 12, color: '#9C9488', margin: 0 }}>{subtitle}</p>}
-        </div>
-        {children}
-      </div>
-    )
-  }
-
   return (
     <div style={{ minHeight: '100vh', backgroundColor: '#F7F4EF', fontFamily: 'Inter, sans-serif' }}>
       <Navbar />
@@ -148,7 +181,7 @@ export default function UserSettings() {
         </div>
 
         {/* Password */}
-        <Section title="Change Password" subtitle="Keep your account secure with a strong password">
+        <SettingsSection isMobile={isMobile} title="Change Password" subtitle="Keep your account secure with a strong password">
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             {[
               { key: 'current', label: 'CURRENT PASSWORD', show: showCurrent, setShow: setShowCurrent, placeholder: 'Your current password' },
@@ -223,11 +256,11 @@ export default function UserSettings() {
               {pwSaving ? 'Updating...' : 'Update Password'}
             </button>
           </div>
-        </Section>
+        </SettingsSection>
 
         {/* Notifications */}
-        <Section title="Notification Preferences" subtitle="Choose what you want to be notified about">
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <SettingsSection isMobile={isMobile} title="Notification Preferences" subtitle="Saved live to your account (In-App & Email alerts)">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, opacity: savingPrefs ? 0.7 : 1 }}>
             {[
               { key: 'orderUpdates', label: 'Order Updates', desc: 'Status changes, deliveries, escrow releases' },
               { key: 'flashDeals', label: 'Flash Deals', desc: 'Saturday morning deals from vendors' },
@@ -247,14 +280,14 @@ export default function UserSettings() {
               </div>
             ))}
           </div>
-        </Section>
+        </SettingsSection>
 
         {/* Privacy */}
-        <Section title="Privacy" subtitle="Control how your information is shared">
+        <SettingsSection isMobile={isMobile} title="Privacy" subtitle="Control how your information is shared">
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {[
               { key: 'showOrderHistory', label: 'Show Order History to Vendors', desc: 'Vendors can suggest relevant products' },
-              { key: 'allowVendorContact', label: 'Allow Vendor Contact', desc: 'Vendors can message you via WhatsApp' },
+              { key: 'allowVendorContact', label: 'Allow Vendor Contact', desc: 'Vendors can reach out about order fulfillment' },
             ].map(item => (
               <div key={item.key} style={{
                 display: 'flex', justifyContent: 'space-between', alignItems: 'center',
@@ -268,17 +301,17 @@ export default function UserSettings() {
               </div>
             ))}
           </div>
-        </Section>
+        </SettingsSection>
 
         {/* Quick links */}
-        <Section title="More Options">
+        <SettingsSection isMobile={isMobile} title="More Options">
           <div style={{ display: 'flex', flexDirection: 'column' }}>
             {[
               { label: 'My Orders', sub: 'View your full order history', to: '/orders', icon: '📦' },
               { label: 'Become a Vendor', sub: 'Start selling on Buylence', to: '/vendor-onboarding', icon: '🏪', hide: user?.role === 'VENDOR' },
               { label: 'Vendor Dashboard', sub: 'Go to your vendor dashboard', to: '/vendor/dashboard', icon: '📊', hide: user?.role !== 'VENDOR' },
-              { label: 'Terms & Privacy', sub: 'Read our terms of service', to: '/', icon: '📄' },
-              { label: 'Contact Support', sub: 'Get help from our team', to: '/', icon: '💬' },
+              { label: 'Browse Flash Deals', sub: 'See live campus discounts', to: '/special-deals', icon: '🔥' },
+              { label: 'Browse Marketplace', sub: 'Explore all campus stores', to: '/marketplace', icon: '🛒' },
             ].filter(i => !i.hide).map((item, idx, arr) => (
               <div
                 key={item.label}
@@ -301,7 +334,7 @@ export default function UserSettings() {
               </div>
             ))}
           </div>
-        </Section>
+        </SettingsSection>
 
         {/* Danger zone */}
         <div style={{

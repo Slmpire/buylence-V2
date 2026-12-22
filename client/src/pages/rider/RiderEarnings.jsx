@@ -66,7 +66,7 @@ export default function RiderEarnings() {
               fontSize: 11, margin: 0,
               color: s.dark ? 'rgba(255,255,255,0.6)' : '#9C9488',
             }}>
-              {loading ? '—' : `${s.deliveries} delivery${s.deliveries !== 1 ? 'ies' : 'y'}`}
+              {loading ? '—' : `${s.deliveries} ${s.deliveries === 1 ? 'delivery' : 'deliveries'}`}
             </p>
           </div>
         ))}

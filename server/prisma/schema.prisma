@@ -464,3 +464,17 @@ model NotificationPreference {
 
   @@map("notification_preferences")
 }
+
+// ─────────────── NEWSLETTER SUBSCRIBER ───────────────
+
+model NewsletterSubscriber {
+  id             String    @id @default(cuid())
+  email          String    @unique
+  isActive       Boolean   @default(true)
+  source         String    @default("footer")
+  createdAt      DateTime  @default(now())
+  unsubscribedAt DateTime?
+
+  @@index([isActive])
+  @@map("newsletter_subscribers")
+}

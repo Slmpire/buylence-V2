@@ -12,6 +12,7 @@ const STATUS = {
   READY_FOR_PICKUP: { label: 'READY', color: '#C2410C', bg: '#FFF7ED' },
   ASSIGNED_TO_RIDER: { label: 'IN TRANSIT', color: '#7C3AED', bg: '#F5F3FF' },
   PICKED_UP: { label: 'IN TRANSIT', color: '#7C3AED', bg: '#F5F3FF' },
+  AT_PICKUP_POINT: { label: 'AT PICKUP HUB', color: '#16A34A', bg: '#F0FDF4' },
   DELIVERED_BY_RIDER: { label: 'DELIVERED', color: '#16A34A', bg: '#F0FDF4' },
   CONFIRMED_BY_BUYER: { label: 'COMPLETED', color: '#16A34A', bg: '#F0FDF4' },
   CANCELLED: { label: 'CANCELLED', color: '#DC2626', bg: '#FEF2F2' },
@@ -34,9 +35,10 @@ export function DashboardContent({ isPlus = false }) {
 
   const firstName = user?.fullName?.split(' ')[0] || 'Vendor'
   const recentOrders = dashboard?.recentOrders || []
-  const totalProducts = dashboard?.totalProducts || 0
-  const activeOrders = dashboard?.activeOrders || 0
-  const totalEarnings = dashboard?.totalEarnings || 0
+  const totalProducts = dashboard?.stats?.totalProducts ?? dashboard?.totalProducts ?? 0
+  const activeOrders = dashboard?.stats?.activeOrders ?? dashboard?.activeOrders ?? 0
+  const totalEarnings = dashboard?.stats?.totalEarnings ?? dashboard?.totalEarnings ?? 0
+  const pendingEscrow = dashboard?.stats?.pendingEscrow ?? dashboard?.pendingEscrow ?? 0
 
   return (
     <div>
@@ -114,7 +116,8 @@ export function DashboardContent({ isPlus = false }) {
           },
           {
             label: 'TOTAL EARNINGS', value: loading ? '—' : `₦${totalEarnings.toLocaleString()}`,
-            badge: 'ALL TIME', badgeColor: 'rgba(255,255,255,0.7)', badgeBg: 'rgba(255,255,255,0.15)',
+            badge: pendingEscrow > 0 ? `₦${pendingEscrow.toLocaleString()} IN ESCROW` : 'ALL TIME',
+            badgeColor: 'rgba(255,255,255,0.85)', badgeBg: 'rgba(255,255,255,0.18)',
             icon: '💰', dark: true,
           },
         ].map((stat, i) => (

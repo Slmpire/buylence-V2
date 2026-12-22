@@ -8,6 +8,7 @@ import { Spinner } from '../../components/common/GlobalLoader'
 import useAuthStore from '../../store/authStore'
 import { useIsMobile } from '../../hooks/useWindowSize'
 import { toast } from '../../store/toastStore'
+import { compressImageFile } from '../../lib/imageUpload'
 
 // Defined OUTSIDE Profile so typing in an input doesn't remount it (which lost focus after each letter)
 function Section({ title, subtitle, isMobile, children }) {
@@ -44,8 +45,21 @@ export default function Profile() {
     bio: user?.bio || '',
   })
 
-  const [avatar, setAvatar] = useState(null)
+  const [avatarUrl, setAvatarUrl] = useState(user?.avatarUrl || '')
   const [saving, setSaving] = useState(false)
+
+  async function handleAvatarPick(e) {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    try {
+      const dataUrl = await compressImageFile(file, { maxSize: 320, quality: 0.78 })
+      setAvatarUrl(dataUrl)
+      toast.success('Photo ready — tap Save Changes to update your profile.')
+    } catch (err) {
+      toast.error(err.message || 'Could not process image.')
+    }
+  }
 
   const inp = {
     width: '100%', padding: '11px 14px',
@@ -80,6 +94,7 @@ export default function Profile() {
         room: form.room,
         matric: form.matric,
         bio: form.bio,
+        ...(avatarUrl && { avatarUrl }),
       })
       toast.success('Profile saved.')
     } catch (err) {
@@ -141,8 +156,8 @@ export default function Profile() {
                 overflow: 'hidden', border: '3px solid white',
                 boxShadow: '0 2px 12px rgba(0,0,0,0.1)',
               }}>
-                {avatar ? (
-                  <img src={URL.createObjectURL(avatar)} alt="avatar" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                {avatarUrl ? (
+                  <img src={avatarUrl} alt="avatar" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                 ) : (
                   <span style={{ color: 'white', fontSize: isMobile ? 22 : 28, fontWeight: 900 }}>
                     {user?.fullName?.charAt(0)?.toUpperCase() || 'U'}
@@ -158,7 +173,7 @@ export default function Profile() {
               }}>
                 <Camera size={11} color="white" />
               </label>
-              <input id="avatar-upload" type="file" accept="image/*" style={{ display: 'none' }} onChange={e => setAvatar(e.target.files[0])} />
+              <input id="avatar-upload" type="file" accept="image/*" style={{ display: 'none' }} onChange={handleAvatarPick} />
             </div>
             <div>
               <p style={{ fontSize: isMobile ? 14 : 16, fontWeight: 800, margin: '0 0 3px', color: '#1D1D1D' }}>
@@ -172,6 +187,7 @@ export default function Profile() {
               }}>
                 {user?.role === 'VENDOR' ? 'VENDOR ACCOUNT'
                   : user?.role === 'RIDER' ? 'RIDER ACCOUNT'
+                  : user?.role === 'PICKUP_MANAGER' ? 'PICKUP MANAGER'
                   : user?.role === 'ADMIN' ? 'ADMIN ACCOUNT'
                   : 'STUDENT ACCOUNT'}
               </span>

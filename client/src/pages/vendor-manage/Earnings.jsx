@@ -1,8 +1,10 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { TrendingUp } from 'lucide-react'
+import { TrendingUp, ShieldCheck } from 'lucide-react'
 import VendorLayout from '../../components/vendor/VendorLayout'
+import { useIsMobile } from '../../hooks/useWindowSize'
 import api from '../../lib/axios'
+import { toast } from '../../store/toastStore'
 
 const W_STATUS = {
   completed: { label: 'Completed', color: '#16A34A', bg: '#F0FDF4' },
@@ -69,6 +71,7 @@ function BarChart({ data, activeTab, onTabChange }) {
 
 export default function Earnings() {
   const navigate = useNavigate()
+  const isMobile = useIsMobile()
   const [chartTab, setChartTab] = useState('Weekly')
   const [earnings, setEarnings] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -97,22 +100,31 @@ export default function Earnings() {
   const weekEarnings = earnings?.thisWeek?.amount || 0
   const monthEarnings = earnings?.thisMonth?.amount || 0
   const allTimeEarnings = earnings?.allTime?.amount || 0
+  const escrowHeld = earnings?.escrowHeld || { amount: 0, count: 0 }
   const withdrawals = earnings?.recentWithdrawals || []
+
+  function handleWithdraw() {
+    if (allTimeEarnings <= 0) {
+      return toast.info('Complete and deliver your first escrow order to earn withdrawable funds.')
+    }
+    toast.success('Payouts are settled automatically after buyer confirmation. Contact Buylence Admin to update your settlement bank account.')
+  }
 
   return (
     <VendorLayout searchPlaceholder="Search earnings...">
 
       {/* Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 24 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap', marginBottom: 20 }}>
         <div>
           <h1 style={{ fontSize: 24, fontWeight: 900, margin: '0 0 4px', color: '#1D1D1D', letterSpacing: '-0.3px' }}>
             Earnings
           </h1>
           <p style={{ fontSize: 13, color: '#7F766B', margin: 0 }}>
-            Your revenue breakdown and withdrawal history.
+            Your revenue breakdown, escrow balance and payout history.
           </p>
         </div>
         <button
+          onClick={handleWithdraw}
           style={{
             display: 'flex', alignItems: 'center', gap: 6,
             padding: '10px 18px',
@@ -122,12 +134,33 @@ export default function Earnings() {
             fontFamily: 'Inter, sans-serif',
           }}
         >
-          <TrendingUp size={14} /> Withdraw Funds
+          <TrendingUp size={14} /> Request Payout
         </button>
       </div>
 
+      {/* Pending Escrow Banner */}
+      {escrowHeld.amount > 0 && (
+        <div style={{
+          backgroundColor: '#FFFBEB', border: '1px solid #FDE68A',
+          borderRadius: 12, padding: '12px 16px', marginBottom: 16,
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap',
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <ShieldCheck size={18} color="#B45309" />
+            <div>
+              <p style={{ fontSize: 12.5, fontWeight: 800, color: '#92400E', margin: 0 }}>
+                ₦{escrowHeld.amount.toLocaleString()} currently held in Buylence Escrow ({escrowHeld.count} active {escrowHeld.count === 1 ? 'order' : 'orders'})
+              </p>
+              <p style={{ fontSize: 11, color: '#B45309', margin: 0 }}>
+                Released automatically to your earnings once each buyer confirms delivery.
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Stats */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 14, marginBottom: 24 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr 1fr' : 'repeat(4, 1fr)', gap: 14, marginBottom: 24 }}>
         {[
           { label: 'TODAY', value: loading ? '—' : `₦${todayEarnings.toLocaleString()}`, sub: 'earnings today' },
           { label: 'THIS WEEK', value: loading ? '—' : `₦${weekEarnings.toLocaleString()}`, sub: 'this week' },

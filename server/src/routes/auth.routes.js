@@ -4,7 +4,8 @@ const asyncHandler = require('express-async-handler')
 const prisma = require('../utils/prisma')
 const authenticate = require('../middleware/auth')
 const requireRole = require('../middleware/requireRole')
-const { sendWelcomeEmail } = require('../services/emailService')
+const { sendWelcomeEmail, sendLoginAlertEmail } = require('../services/emailService')
+const { notifyUser } = require('../controllers/notification.controller')
 
 const USER_INCLUDE = {
   vendor: true,
@@ -44,10 +45,54 @@ router.post('/sync', authenticate, asyncHandler(async (req, res) => {
     : req.user
 
   if (req.isNewUser && user.email) {
+    notifyUser(user.id, {
+      title: `Welcome to Buylence, ${(user.fullName || 'there').split(' ')[0]}!`,
+      message: 'Your account is ready. Explore campus stores and save with Bulk Pickup or Instant Delivery.',
+      type: 'INFO',
+      link: '/marketplace',
+      skipEmail: true,
+    }).catch(() => {})
     sendWelcomeEmail(user.email, user.fullName).catch(() => {})
   }
 
-  res.json({ user })
+  res.json({ user, isNewUser: Boolean(req.isNewUser) })
+}))
+
+// POST /api/auth/login-alert
+// Called explicitly on sign-in (Email or Google) to record an in-app security notification & email alert.
+router.post('/login-alert', authenticate, asyncHandler(async (req, res) => {
+  const method = String(req.body?.method || 'Email / Google').trim()
+  const ua = String(req.headers['user-agent'] || 'Web Browser').slice(0, 120)
+  const now = new Date()
+
+  // Avoid spamming duplicate login alerts within 2 minutes (e.g. double-submit)
+  const recent = await prisma.notification.findFirst({
+    where: {
+      userId: req.user.id,
+      type: 'SECURITY',
+      createdAt: { gte: new Date(Date.now() - 2 * 60 * 1000) },
+    },
+  })
+  if (recent) return res.json({ sent: false, reason: 'recent_alert_exists' })
+
+  await notifyUser(req.user.id, {
+    title: 'New Sign-In Detected',
+    message: `You signed in via ${method} on ${now.toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Lagos' })}.`,
+    type: 'SECURITY',
+    link: '/user-settings',
+    skipEmail: true,
+  })
+
+  if (req.user.email) {
+    sendLoginAlertEmail(req.user.email, {
+      fullName: req.user.fullName,
+      method,
+      time: now,
+      device: ua,
+    }).catch(() => {})
+  }
+
+  res.json({ sent: true })
 }))
 
 // GET /api/auth/me
@@ -72,18 +117,19 @@ router.get('/users', authenticate, requireRole('ADMIN'), asyncHandler(async (req
 }))
 
 // PATCH /api/auth/profile
-// Updates buyer profile fields.
+// Updates buyer profile fields (including optional compressed avatarUrl).
 router.patch('/profile', authenticate, asyncHandler(async (req, res) => {
-  const { fullName, phone, hall, room, matric, bio } = req.body
+  const { fullName, phone, hall, room, matric, bio, avatarUrl } = req.body
   const user = await prisma.user.update({
     where: { id: req.user.id },
     data: {
-      ...(fullName && { fullName }),
+      ...(fullName && { fullName: String(fullName).trim() }),
       ...(phone !== undefined && { phone }),
       ...(hall !== undefined && { hall }),
       ...(room !== undefined && { room }),
       ...(matric !== undefined && { matric }),
       ...(bio !== undefined && { bio }),
+      ...(avatarUrl !== undefined && typeof avatarUrl === 'string' && avatarUrl.length < 400000 && { avatarUrl }),
     },
     include: USER_INCLUDE,
   })

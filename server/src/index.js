@@ -52,9 +52,10 @@ app.use(cors({
 
 // Keep the raw body so payment webhooks (Paystack) can verify their signature
 app.use(express.json({
+  limit: '6mb',
   verify: (req, res, buf) => { req.rawBody = buf },
 }))
-app.use(express.urlencoded({ extended: true }))
+app.use(express.urlencoded({ extended: true, limit: '6mb' }))
 
 if (process.env.NODE_ENV === 'development') {
   app.use(morgan('dev'))
@@ -85,6 +86,7 @@ app.use('/api/notifications', require('./routes/notification.routes'))
 app.use('/api/locations', require('./routes/location.routes'))
 app.use('/api/pickup-points', require('./routes/pickup.routes'))
 app.use('/api/cart', require('./routes/cart.routes'))
+app.use('/api/newsletter', require('./routes/newsletter.routes'))
 
 // ── 404 fallback ──
 app.use((req, res) => {

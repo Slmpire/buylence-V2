@@ -51,6 +51,9 @@ const useAuthStore = create(
         })
 
         set({ user: res.data.user, isLoggedIn: true, loading: false })
+        if (!res.data.isNewUser) {
+          api.post('/auth/login-alert', { method: 'Google Sign-In' }, { silent: true }).catch(() => {})
+        }
         return res.data.user
       },
 
@@ -63,6 +66,7 @@ const useAuthStore = create(
           await cred.user.getIdToken(true)
           const res = await api.get('/auth/me')
           set({ user: res.data.user, isLoggedIn: true, loading: false })
+          api.post('/auth/login-alert', { method: 'Email & Password' }, { silent: true }).catch(() => {})
           return res.data.user
         } else {
           set(state => ({

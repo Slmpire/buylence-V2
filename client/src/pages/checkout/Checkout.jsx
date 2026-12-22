@@ -312,6 +312,7 @@ export default function Checkout() {
 
   const [pickupPoints, setPickupPoints] = useState(DEFAULT_PICKUP_POINTS)
   const [bulkSlots, setBulkSlots] = useState(() => getBulkSlots())
+  const [payConfig, setPayConfig] = useState({ paystackMode: 'live', paystackEnabled: true })
   const [quote, setQuote] = useState(null)
   const [gpsBusy, setGpsBusy] = useState(false)
   const [gpsMsg, setGpsMsg] = useState('')
@@ -324,9 +325,12 @@ export default function Checkout() {
   const [locationConfirmed, setLocationConfirmed] = useState(!hasPrefilledLocation)
   const [editingLocation, setEditingLocation] = useState(!hasPrefilledLocation)
 
-  // Refresh cart stock/prices on mount
+  // Refresh cart stock/prices & load payment gateway mode on mount
   useEffect(() => {
     refreshCart()
+    api.get('/payments/config', { silent: true })
+      .then(res => setPayConfig(res.data))
+      .catch(() => {})
   }, [])
 
   // Fetch central pickup points & open batch slots (sorted by buyer coords if known)
@@ -900,12 +904,13 @@ export default function Checkout() {
 
                       {editingLocation && (
                         <LocationPicker
+                          variant="dropdown"
                           value={form.hall}
                           latitude={form.latitude}
                           longitude={form.longitude}
                           onChange={handleLocationChange}
-                          label="TYPE DELIVERY LOCATION OR USE CURRENT GPS"
-                          placeholder="Type any hall, hostel, street or area (e.g. Moremi Hall, Mayfair, Road 7)..."
+                          label="SELECT DELIVERY LOCATION (OR USE CURRENT GPS)"
+                          placeholder="Type custom hall, hostel, street or landmark..."
                           inputStyle={inp}
                           labelStyle={lbl}
                         />
@@ -922,30 +927,100 @@ export default function Checkout() {
                       </div>
                     </div>
                   ) : (
-                    /* BULK DELIVERY: FLEXIBLE LOCATION + CLOSEST PICKUP POINT + MAP + TIME SLOTS */
+                    /* BULK DELIVERY: DROPDOWN LOCATION + CENTRAL PICKUP HUB DROPDOWN + GOOGLE MAP + TIME SLOTS */
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                      {/* Flexible location input OR GPS so buyers can find the closest hub even when ordering ahead from elsewhere */}
+                      {/* Flexible dropdown location OR GPS so buyers can find the closest hub */}
                       <div style={{
                         backgroundColor: '#FAF8F5', border: '1px solid #E8E1D7',
                         borderRadius: 10, padding: '12px 14px',
                       }}>
                         <LocationPicker
+                          variant="dropdown"
                           value={form.hall}
                           latitude={form.latitude}
                           longitude={form.longitude}
                           onChange={handleLocationChange}
-                          label="YOUR AREA FOR PICKUP (TYPE ANY LOCATION OR USE GPS)"
-                          placeholder="Not there right now? Type where you'll be (e.g. Mayfair, Awo Hall)..."
+                          label="YOUR AREA (HELPS PICK CLOSEST HUB AUTOMATICALLY)"
+                          placeholder="Type where you'll be for pickup..."
                           showMapToggle={false}
                           inputStyle={inp}
                           labelStyle={lbl}
                         />
                         <p style={{ fontSize: 11, color: '#7F766B', margin: '8px 0 0', lineHeight: 1.5 }}>
-                          We rank pickup hubs closest to the location above — or simply tap any central hub below.
+                          Choose your area or tap <strong>Use my current location</strong> — we automatically highlight the closest pickup hub below.
                         </p>
                       </div>
 
-                      {/* Interactive Campus + Mayfair Map */}
+                      {/* Central Pickup Point Dropdown */}
+                      <div>
+                        <label style={lbl}>SELECT CENTRAL PICKUP HUB</label>
+                        <div style={{ position: 'relative' }}>
+                          <Package
+                            size={14}
+                            color="#16A34A"
+                            style={{
+                              position: 'absolute', left: 12, top: '50%',
+                              transform: 'translateY(-50%)', pointerEvents: 'none',
+                            }}
+                          />
+                          <select
+                            value={selectedPoint?.id || selectedPoint?.code || ''}
+                            onChange={e => handleChange('pickupPointId', e.target.value)}
+                            style={{
+                              ...inp,
+                              paddingLeft: 34,
+                              cursor: 'pointer',
+                              fontWeight: 700,
+                              borderColor: '#16A34A',
+                              backgroundColor: '#F0FDF4',
+                            }}
+                          >
+                            {rankedPoints.map((pt, idx) => {
+                              const ptKey = pt.id || pt.code
+                              const isClosest = idx === 0 && pt.distanceKm != null
+                              const zoneTag = pt.zone === 'OFF_CAMPUS' ? 'Off-Campus' : 'Campus'
+                              const distTag = pt.distanceKm != null ? ` · ${formatDistance(pt.distanceKm)}` : ''
+                              return (
+                                <option key={ptKey} value={ptKey}>
+                                  {isClosest ? '★ CLOSEST — ' : ''}{pt.name} ({zoneTag}{distTag}) — ₦{pt.bulkFee}
+                                </option>
+                              )
+                            })}
+                          </select>
+                        </div>
+
+                        {/* Selected hub detail card */}
+                        {selectedPoint && (
+                          <div style={{
+                            marginTop: 8, padding: '11px 14px', borderRadius: 10,
+                            backgroundColor: '#F0FDF4', border: '1px solid #BBF7D0',
+                            display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10,
+                          }}>
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 3 }}>
+                                <MapPin size={13} color="#16A34A" />
+                                <span style={{ fontSize: 13, fontWeight: 800, color: '#1D1D1D' }}>{selectedPoint.name}</span>
+                                <span style={{
+                                  fontSize: 9.5, fontWeight: 700, padding: '2px 6px', borderRadius: 4,
+                                  backgroundColor: selectedPoint.zone === 'OFF_CAMPUS' ? '#FEF3C7' : '#DCFCE7',
+                                  color: selectedPoint.zone === 'OFF_CAMPUS' ? '#92400E' : '#166534',
+                                }}>
+                                  {selectedPoint.zone === 'OFF_CAMPUS' ? 'OFF-CAMPUS HUB' : 'CAMPUS HUB'}
+                                </span>
+                              </div>
+                              <p style={{ fontSize: 11.5, color: '#5A5550', margin: 0 }}>
+                                {selectedPoint.address}
+                                {selectedPoint.distanceKm != null ? ` · ${formatDistance(selectedPoint.distanceKm)} away` : ''}
+                              </p>
+                            </div>
+                            <span style={{ fontSize: 14, fontWeight: 900, color: '#16A34A', flexShrink: 0 }}>
+                              ₦{selectedPoint.bulkFee}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Google Maps Campus + Mayfair View */}
                       <InteractiveMap
                         userLocation={form.latitude != null ? { latitude: form.latitude, longitude: form.longitude, name: form.hall } : null}
                         pickupPoints={rankedPoints}
@@ -954,64 +1029,8 @@ export default function Checkout() {
                         onSelectPickup={pt => handleChange('pickupPointId', pt.id || pt.code)}
                         onRequestGps={detectClosestHub}
                         gpsLoading={gpsBusy}
-                        height={230}
+                        height={240}
                       />
-
-                      {/* Pickup Point cards (sorted nearest first) */}
-                      <div>
-                        <label style={lbl}>SELECT CENTRAL PICKUP POINT</label>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                          {rankedPoints.map((pt, idx) => {
-                            const ptKey = pt.id || pt.code
-                            const isSelected = (selectedPoint?.id || selectedPoint?.code) === ptKey
-                            const isClosest = idx === 0 && pt.distanceKm != null
-                            const isOffCampus = pt.zone === 'OFF_CAMPUS'
-                            return (
-                              <button
-                                key={ptKey}
-                                type="button"
-                                onClick={() => handleChange('pickupPointId', ptKey)}
-                                style={{
-                                  textAlign: 'left', width: '100%', padding: '12px 14px',
-                                  borderRadius: 10,
-                                  border: `1.5px solid ${isSelected ? '#16A34A' : '#E4DDD3'}`,
-                                  backgroundColor: isSelected ? '#F0FDF4' : 'white',
-                                  cursor: 'pointer', fontFamily: 'Inter, sans-serif',
-                                  display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10,
-                                }}
-                              >
-                                <div style={{ minWidth: 0 }}>
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 3 }}>
-                                    <MapPin size={13} color={isSelected ? '#16A34A' : '#BE6B1A'} />
-                                    <span style={{ fontSize: 13, fontWeight: 800, color: '#1D1D1D' }}>{pt.name}</span>
-                                    {isClosest && (
-                                      <span style={{
-                                        fontSize: 9.5, fontWeight: 800, padding: '2px 7px', borderRadius: 999,
-                                        backgroundColor: '#16A34A', color: 'white',
-                                      }}>
-                                        CLOSEST TO YOU
-                                      </span>
-                                    )}
-                                    <span style={{
-                                      fontSize: 9.5, fontWeight: 700, padding: '2px 6px', borderRadius: 4,
-                                      backgroundColor: isOffCampus ? '#FEF3C7' : '#F3EFE9',
-                                      color: isOffCampus ? '#92400E' : '#6E665C',
-                                    }}>
-                                      {isOffCampus ? 'OFF-CAMPUS HUB' : 'CAMPUS HUB'}
-                                    </span>
-                                  </div>
-                                  <p style={{ fontSize: 11, color: '#7F766B', margin: 0 }}>
-                                    {pt.address}{pt.distanceKm != null ? ` · ${formatDistance(pt.distanceKm)} away` : ''}
-                                  </p>
-                                </div>
-                                <span style={{ fontSize: 13, fontWeight: 900, color: '#16A34A', flexShrink: 0 }}>
-                                  ₦{pt.bulkFee}
-                                </span>
-                              </button>
-                            )
-                          })}
-                        </div>
-                      </div>
 
                       {/* Batch Pickup Time & Order Cutoff Slots */}
                       <div>
@@ -1097,9 +1116,20 @@ export default function Checkout() {
                                   <span style={{
                                     fontSize: 9, fontWeight: 800, letterSpacing: '0.07em',
                                     padding: '2px 7px', borderRadius: 4,
-                                    backgroundColor: '#F0FDF4', color: '#16A34A',
+                                    backgroundColor: pm.id === 'PAYSTACK' && payConfig.paystackMode === 'test'
+                                      ? '#FFFBEB'
+                                      : '#F0FDF4',
+                                    color: pm.id === 'PAYSTACK' && payConfig.paystackMode === 'test'
+                                      ? '#B45309'
+                                      : '#16A34A',
                                   }}>
-                                    {pm.badge}
+                                    {pm.id === 'PAYSTACK'
+                                      ? (payConfig.paystackMode === 'live'
+                                        ? 'LIVE · INSTANT'
+                                        : payConfig.paystackMode === 'test'
+                                          ? 'TEST MODE'
+                                          : 'INSTANT')
+                                      : pm.badge}
                                   </span>
                                 )}
                               </div>

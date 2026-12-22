@@ -11,7 +11,7 @@ import api from '../../lib/axios'
 import { PageLoader } from '../../components/common/GlobalLoader'
 import { toast } from '../../store/toastStore'
 
-const TABS = ['Overview', 'Vendors', 'Riders', 'Pickup Hubs', 'Orders', 'Users']
+const TABS = ['Overview', 'Vendors', 'Riders', 'Pickup Hubs', 'Orders', 'Users', 'Newsletter']
 
 const STATUS_BADGE = {
   PLACED: { label: 'Placed', color: '#D97706', bg: '#FFFBEB' },
@@ -49,6 +49,9 @@ export default function AdminDashboard() {
   const [pickupManagers, setPickupManagers] = useState([])
   const [orders, setOrders] = useState([])
   const [users, setUsers] = useState([])
+  const [subscribers, setSubscribers] = useState([])
+  const [broadcast, setBroadcast] = useState({ subject: '', headline: '', body: '' })
+  const [sendingBroadcast, setSendingBroadcast] = useState(false)
   const [loading, setLoading] = useState(true)
 
   // Pickup manager form
@@ -70,12 +73,13 @@ export default function AdminDashboard() {
   async function fetchAll() {
     setLoading(true)
     try {
-      const [vendorsRes, ridersRes, ordersRes, usersRes, pickupRes] = await Promise.all([
+      const [vendorsRes, ridersRes, ordersRes, usersRes, pickupRes, subRes] = await Promise.all([
         api.get('/vendors'),
         api.get('/riders'),
         api.get('/orders/admin/all').catch(() => ({ data: { orders: [] } })),
         api.get('/auth/users').catch(() => ({ data: { users: [] } })),
         api.get('/pickup-points/admin/all').catch(() => ({ data: { pickupPoints: [], managers: [] } })),
+        api.get('/newsletter/subscribers').catch(() => ({ data: { subscribers: [] } })),
       ])
 
       const vendorList = vendorsRes.data.vendors || []
@@ -84,6 +88,7 @@ export default function AdminDashboard() {
       const userList = usersRes.data.users || []
       const hubList = pickupRes.data.pickupPoints || []
       const pmList = pickupRes.data.managers || []
+      const subList = subRes.data.subscribers || []
 
       setVendors(vendorList)
       setRiders(riderList)
@@ -91,6 +96,7 @@ export default function AdminDashboard() {
       setUsers(userList)
       setPickupPoints(hubList)
       setPickupManagers(pmList)
+      setSubscribers(subList)
       if (hubList.length > 0 && !pmForm.pickupPointId) {
         setPmForm(p => ({ ...p, pickupPointId: hubList[0].id }))
       }
@@ -194,6 +200,23 @@ export default function AdminDashboard() {
       toast.error(err.response?.data?.error || 'Could not confirm transfer.')
     } finally {
       setConfirmingOrderId(null)
+    }
+  }
+
+  async function sendNewsletterBroadcast(e) {
+    e.preventDefault()
+    if (!broadcast.subject.trim() || !broadcast.body.trim()) {
+      return toast.error('Enter both a subject and message body.')
+    }
+    setSendingBroadcast(true)
+    try {
+      const res = await api.post('/newsletter/broadcast', broadcast)
+      toast.success(res.data.message || 'Newsletter broadcast sent!')
+      setBroadcast({ subject: '', headline: '', body: '' })
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Could not send newsletter.')
+    } finally {
+      setSendingBroadcast(false)
     }
   }
 
@@ -955,6 +978,112 @@ export default function AdminDashboard() {
                   )
                 })
               )}
+            </div>
+          </div>
+        )}
+
+        {/* ── NEWSLETTER ── */}
+        {activeTab === 'Newsletter' && (
+          <div>
+            <h1 style={{ fontSize: 22, fontWeight: 900, margin: '0 0 6px', color: '#1D1D1D' }}>
+              Flash Deals Newsletter ({subscribers.filter(s => s.isActive).length} active)
+            </h1>
+            <p style={{ fontSize: 12.5, color: '#7F766B', margin: '0 0 20px' }}>
+              View subscribers from the footer banner and broadcast Saturday flash deals straight to their inbox.
+            </p>
+
+            <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: 16 }}>
+              {/* Broadcast form */}
+              <form onSubmit={sendNewsletterBroadcast} style={cardStyle}>
+                <h2 style={{ fontSize: 14, fontWeight: 800, margin: '0 0 12px', color: '#1D1D1D' }}>
+                  Send Flash Deals Broadcast
+                </h2>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div>
+                    <label style={{ fontSize: 10, fontWeight: 700, color: '#9C9488', display: 'block', marginBottom: 4 }}>
+                      EMAIL SUBJECT
+                    </label>
+                    <input
+                      value={broadcast.subject}
+                      onChange={e => setBroadcast(b => ({ ...b, subject: e.target.value }))}
+                      placeholder="e.g. Saturday Campus Flash Deals — Up to 30% Off!"
+                      style={inp}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 10, fontWeight: 700, color: '#9C9488', display: 'block', marginBottom: 4 }}>
+                      HEADLINE (OPTIONAL)
+                    </label>
+                    <input
+                      value={broadcast.headline}
+                      onChange={e => setBroadcast(b => ({ ...b, headline: e.target.value }))}
+                      placeholder="e.g. Weekend Deals Live Across OAU & Mayfair"
+                      style={inp}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 10, fontWeight: 700, color: '#9C9488', display: 'block', marginBottom: 4 }}>
+                      MESSAGE BODY
+                    </label>
+                    <textarea
+                      rows={5}
+                      value={broadcast.body}
+                      onChange={e => setBroadcast(b => ({ ...b, body: e.target.value }))}
+                      placeholder="Highlight top discounted items, bulk delivery times (8am, 12pm, 3pm, 6pm), and vendor promos..."
+                      style={{ ...inp, resize: 'vertical', lineHeight: 1.6 }}
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={sendingBroadcast || subscribers.filter(s => s.isActive).length === 0}
+                    style={{
+                      padding: '11px 18px', borderRadius: 8, border: 'none',
+                      background: 'linear-gradient(90deg, #9A662F 0%, #D09A5F 100%)',
+                      color: 'white', fontWeight: 800, fontSize: 12.5,
+                      cursor: sendingBroadcast ? 'not-allowed' : 'pointer',
+                      opacity: subscribers.filter(s => s.isActive).length === 0 ? 0.5 : 1,
+                    }}
+                  >
+                    {sendingBroadcast ? 'Sending Broadcast…' : `Send to ${subscribers.filter(s => s.isActive).length} Active Subscribers`}
+                  </button>
+                </div>
+              </form>
+
+              {/* Subscribers list */}
+              <div style={{ ...cardStyle, padding: 0, overflow: 'hidden' }}>
+                <div style={{ padding: '12px 18px', backgroundColor: '#F7F4EF', borderBottom: '1px solid rgba(0,0,0,0.06)', fontWeight: 800, fontSize: 12 }}>
+                  Subscribers ({subscribers.length})
+                </div>
+                {subscribers.length === 0 ? (
+                  <p style={{ padding: '24px 18px', fontSize: 13, color: '#9C9488', margin: 0 }}>
+                    No subscribers yet. Test it in the footer banner at the bottom of the homepage!
+                  </p>
+                ) : (
+                  <div style={{ maxHeight: 360, overflowY: 'auto' }}>
+                    {subscribers.map((s, idx) => (
+                      <div key={s.id} style={{
+                        padding: '12px 18px',
+                        borderBottom: idx < subscribers.length - 1 ? '1px solid rgba(0,0,0,0.05)' : 'none',
+                        display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10,
+                      }}>
+                        <div>
+                          <p style={{ fontSize: 13, fontWeight: 700, margin: '0 0 2px', color: '#1D1D1D' }}>{s.email}</p>
+                          <p style={{ fontSize: 10.5, color: '#9C9488', margin: 0 }}>
+                            Source: {s.source} · {new Date(s.createdAt).toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric' })}
+                          </p>
+                        </div>
+                        <span style={{
+                          fontSize: 10, fontWeight: 800, padding: '2px 8px', borderRadius: 6,
+                          backgroundColor: s.isActive ? '#F0FDF4' : '#FEF2F2',
+                          color: s.isActive ? '#16A34A' : '#DC2626',
+                        }}>
+                          {s.isActive ? 'Active' : 'Unsubscribed'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         )}

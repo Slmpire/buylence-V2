@@ -1,33 +1,35 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useIsMobile } from '../../hooks/useWindowSize'
-import { ChevronDown, ChevronUp } from 'lucide-react'
+import { ChevronDown, ChevronUp, CheckCircle2 } from 'lucide-react'
+import api from '../../lib/axios'
+import { toast } from '../../store/toastStore'
 
 const COLS = [
   {
     title: 'MARKETPLACE',
     links: [
       { label: 'All categories', to: '/marketplace' },
-      { label: 'New arrivals', to: '/marketplace?sort=new' },
+      { label: 'New arrivals', to: '/marketplace' },
       { label: 'Flash sales', to: '/special-deals' },
-      { label: 'Bulk orders', to: '/marketplace?filter=bulk' },
+      { label: 'Browse vendors', to: '/vendors' },
     ],
   },
   {
     title: 'HALLS',
     links: [
-      { label: 'Awo Hall', to: '/marketplace?hall=awo' },
-      { label: 'Moremi Hall', to: '/marketplace?hall=moremi' },
-      { label: 'Fajuyi Hall', to: '/marketplace?hall=fajuyi' },
-      { label: 'Mozambique Hall', to: '/marketplace?hall=mozambique' },
+      { label: 'Awo Hall', to: '/marketplace?hall=Awo%20Hall' },
+      { label: 'Moremi Hall', to: '/marketplace?hall=Moremi%20Hall' },
+      { label: 'Fajuyi Hall', to: '/marketplace?hall=Fajuyi%20Hall' },
+      { label: 'Mayfair', to: '/marketplace?hall=Mayfair' },
     ],
   },
   {
     title: 'SUPPORT',
     links: [
-      { label: 'Help center', to: '/help' },
+      { label: 'My Orders', to: '/orders' },
       { label: 'Become a seller', to: '/vendor-onboarding' },
-      { label: 'Terms & privacy', to: '/terms' },
+      { label: 'Account settings', to: '/user-settings' },
     ],
   },
 ]
@@ -80,6 +82,34 @@ function AccordionCol({ col }) {
 export default function Footer() {
   const isMobile = useIsMobile()
   const [email, setEmail] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const [subscribedMsg, setSubscribedMsg] = useState('')
+  const [subError, setSubError] = useState('')
+
+  async function handleSubscribe(e) {
+    e.preventDefault()
+    const clean = email.trim().toLowerCase()
+    if (!clean || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
+      setSubError('Please enter a valid email address.')
+      return
+    }
+    setSubmitting(true)
+    setSubError('')
+    setSubscribedMsg('')
+    try {
+      const res = await api.post('/newsletter/subscribe', { email: clean, source: 'footer' })
+      const msg = res.data?.message || 'Subscribed to Flash Deals!'
+      setSubscribedMsg(msg)
+      setEmail('')
+      toast.success(msg)
+    } catch (err) {
+      const msg = err.response?.data?.error || 'Could not subscribe right now. Please try again.'
+      setSubError(msg)
+      toast.error(msg)
+    } finally {
+      setSubmitting(false)
+    }
+  }
 
   return (
     <footer style={{ backgroundColor: 'var(--dark-section)', color: 'white' }}>
@@ -115,22 +145,27 @@ export default function Footer() {
             </p>
           </div>
 
-          <div style={{
-            display: 'flex', flexDirection: 'column',
-            gap: 8,
-            width: isMobile ? '100%' : 'auto',
-            minWidth: isMobile ? 'auto' : 320,
-          }}>
+          <form
+            onSubmit={handleSubscribe}
+            style={{
+              display: 'flex', flexDirection: 'column',
+              gap: 8,
+              width: isMobile ? '100%' : 'auto',
+              minWidth: isMobile ? 'auto' : 340,
+            }}
+          >
             <div style={{ display: 'flex', gap: 8 }}>
               <input
                 type="email"
                 value={email}
-                onChange={e => setEmail(e.target.value)}
-                placeholder="workrate@gmail.com"
+                onChange={e => { setEmail(e.target.value); setSubError('') }}
+                placeholder="yourname@gmail.com"
+                disabled={submitting}
+                required
                 style={{
                   flex: 1, padding: '12px 16px',
                   backgroundColor: '#2E2E2A',
-                  border: '1px solid #3A3A36',
+                  border: `1px solid ${subError ? '#EF4444' : '#3A3A36'}`,
                   borderRadius: 'var(--radius-pill)',
                   color: 'white', fontSize: 14,
                   outline: 'none',
@@ -138,25 +173,42 @@ export default function Footer() {
                   minWidth: 0,
                 }}
               />
-              <button style={{
-                padding: '12px 20px',
-                backgroundColor: 'var(--amber)', color: 'white',
-                border: 'none', borderRadius: 'var(--radius-pill)',
-                fontWeight: 700, fontSize: 12,
-                cursor: 'pointer', whiteSpace: 'nowrap',
-                letterSpacing: '0.06em',
-                fontFamily: 'var(--font-sans)',
-              }}>
-                NOTIFY ME
+              <button
+                type="submit"
+                disabled={submitting}
+                style={{
+                  padding: '12px 20px',
+                  backgroundColor: 'var(--amber)', color: 'white',
+                  border: 'none', borderRadius: 'var(--radius-pill)',
+                  fontWeight: 700, fontSize: 12,
+                  cursor: submitting ? 'not-allowed' : 'pointer', whiteSpace: 'nowrap',
+                  letterSpacing: '0.06em', opacity: submitting ? 0.7 : 1,
+                  fontFamily: 'var(--font-sans)',
+                }}
+              >
+                {submitting ? 'SAVING…' : 'NOTIFY ME'}
               </button>
             </div>
+            {subscribedMsg && (
+              <p style={{
+                display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
+                fontSize: 12, color: '#4ADE80', fontWeight: 600, margin: '2px 0 0',
+              }}>
+                <CheckCircle2 size={14} /> {subscribedMsg}
+              </p>
+            )}
+            {subError && (
+              <p style={{ fontSize: 12, color: '#F87171', fontWeight: 600, margin: '2px 0 0', textAlign: 'center' }}>
+                {subError}
+              </p>
+            )}
             <p style={{
-              fontSize: 11, color: '#666',
-              letterSpacing: '0.08em', textAlign: 'center',
+              fontSize: 11, color: '#888',
+              letterSpacing: '0.08em', textAlign: 'center', margin: 0,
             }}>
               WE RESPECT YOUR INBOX. NO SPAM, JUST DEALS.
             </p>
-          </div>
+          </form>
         </div>
       </div>
 

@@ -1,12 +1,17 @@
 const prisma = require('../utils/prisma')
 const { notifyUser } = require('../controllers/notification.controller')
+const { sendVendorNewOrderEmail } = require('./emailService')
 
-// Tell a store it has a new order to prepare
+// Tell a store it has a new paid order to prepare (In-App + rich HTML email)
 async function notifyVendorOfNewOrder(orderId) {
   try {
     const order = await prisma.order.findUnique({
       where: { id: orderId },
-      include: { vendor: { select: { userId: true } } },
+      include: {
+        items: true,
+        buyer: { select: { fullName: true } },
+        vendor: { select: { userId: true, storeName: true, user: { select: { email: true } } } },
+      },
     })
     if (!order?.vendor?.userId) return
 
@@ -14,13 +19,22 @@ async function notifyVendorOfNewOrder(orderId) {
       ? `Bulk Pickup (${order.pickupPointName || order.deliveryHall}${order.pickupSlotLabel ? ` · ${order.pickupSlotLabel}` : ''})`
       : `Instant Delivery to ${order.deliveryHall}`
 
+    // Create in-app notification (skipEmail because we send the rich itemized vendor email below)
     await notifyUser(order.vendor.userId, {
       title: `New order (${order.orderNumber})`,
       message: `You have a new ${modeNote} order of ₦${Number(order.total).toLocaleString()}. Confirm it to start preparing.`,
       type: 'ORDER',
       link: '/vendor/delivery',
       category: 'orderUpdates',
+      skipEmail: true,
     })
+
+    if (order.vendor.user?.email) {
+      await sendVendorNewOrderEmail(order.vendor.user.email, {
+        vendorName: order.vendor.storeName,
+        order,
+      })
+    }
   } catch (err) {
     console.error('Could not notify vendor:', err.message)
   }

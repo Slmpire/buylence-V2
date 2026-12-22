@@ -1,14 +1,10 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Pencil, Trash2, Plus, Package } from 'lucide-react'
+import { Pencil, Trash2, Plus, Package, Search } from 'lucide-react'
 import VendorLayout from '../../components/vendor/VendorLayout'
 import { useIsMobile } from '../../hooks/useWindowSize'
 import api from '../../lib/axios'
-
-const TABS = [
-  'All Items', 'Grains & Cereals', 'Proteins & Meat', 'Tubers & Roots',
-  'Snacks & Beverages', 'Oils & Spices', 'Bread & Bakery', 'Beverages & Drinks',
-]
+import { toast } from '../../store/toastStore'
 
 const STATUS_STYLE = {
   instock:    { label: 'In Stock',     color: '#16A34A', bg: '#F0FDF4', dot: '#16A34A' },
@@ -16,13 +12,15 @@ const STATUS_STYLE = {
   outofstock: { label: 'Out of Stock', color: '#DC2626', bg: '#FEF2F2', dot: '#DC2626' },
 }
 
-function getStockStatus(product) {
-  // Prefer units array if available
+function getTotalStock(product) {
   const units = Array.isArray(product.units) && product.units.length > 0 ? product.units : null
-  const totalStock = units
+  return units
     ? units.filter(u => u.isActive !== false).reduce((s, u) => s + (u.stock || 0), 0)
     : (product.stock ?? 0)
+}
 
+function getStockStatus(product) {
+  const totalStock = getTotalStock(product)
   if (totalStock === 0) return 'outofstock'
   if (totalStock <= 5) return 'lowstock'
   return 'instock'
@@ -239,6 +237,7 @@ export default function MyProducts() {
   const navigate = useNavigate()
   const isMobile = useIsMobile()
   const [activeTab, setActiveTab] = useState('All Items')
+  const [searchQuery, setSearchQuery] = useState('')
   const [products, setProducts] = useState([])
   const [loading, setLoading] = useState(true)
   const [deleting, setDeleting] = useState(null)
@@ -252,6 +251,7 @@ export default function MyProducts() {
       setProducts(res.data.products || [])
     } catch (err) {
       console.error(err)
+      toast.error('Could not load your products.')
     } finally {
       setLoading(false)
     }
@@ -263,17 +263,33 @@ export default function MyProducts() {
     try {
       await api.delete(`/products/${id}`)
       setProducts(prev => prev.filter(p => p.id !== id))
+      toast.success('Product removed from your store.')
     } catch (err) {
       console.error(err)
-      alert('Failed to delete product.')
+      toast.error(err.response?.data?.error || 'Failed to delete product.')
     } finally {
       setDeleting(null)
     }
   }
 
-  const filtered = activeTab === 'All Items'
-    ? products
-    : products.filter(p => p.category === activeTab)
+  // Dynamically derive category tabs from vendor's actual products so no category is ever hidden
+  const dynamicTabs = useMemo(() => {
+    const cats = [...new Set(products.map(p => p.category).filter(Boolean))].sort()
+    return ['All Items', ...cats]
+  }, [products])
+
+  const filtered = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
+    return products.filter(p => {
+      if (activeTab !== 'All Items' && p.category !== activeTab) return false
+      if (!q) return true
+      return (
+        (p.name || '').toLowerCase().includes(q) ||
+        (p.category || '').toLowerCase().includes(q) ||
+        (p.sku || '').toLowerCase().includes(q)
+      )
+    })
+  }, [products, activeTab, searchQuery])
 
   const inStock  = products.filter(p => getStockStatus(p) === 'instock').length
   const lowOut   = products.filter(p => getStockStatus(p) !== 'instock').length
@@ -285,7 +301,7 @@ export default function MyProducts() {
       <div style={{
         display: 'flex', justifyContent: 'space-between',
         alignItems: isMobile ? 'center' : 'flex-start',
-        gap: 12, marginBottom: isMobile ? 16 : 24,
+        gap: 12, marginBottom: isMobile ? 16 : 20,
       }}>
         <div>
           <h1 style={{
@@ -296,7 +312,7 @@ export default function MyProducts() {
           </h1>
           {!isMobile && (
             <p style={{ fontSize: 13, color: '#7F766B', margin: 0 }}>
-              Manage your campus store products.
+              Manage your campus store inventory, unit options, and stock.
             </p>
           )}
         </div>
@@ -317,14 +333,30 @@ export default function MyProducts() {
         </button>
       </div>
 
-      {/* ── Category tabs (scrollable) ── */}
+      {/* ── Live inventory search ── */}
+      <div style={{ position: 'relative', marginBottom: 14, maxWidth: 420 }}>
+        <Search size={14} color="#9C9488" style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)' }} />
+        <input
+          type="text"
+          value={searchQuery}
+          onChange={e => setSearchQuery(e.target.value)}
+          placeholder="Search products by name, category or SKU..."
+          style={{
+            width: '100%', padding: '9px 12px 9px 34px',
+            borderRadius: 9, border: '1px solid #E4DDD3', backgroundColor: 'white',
+            fontSize: 13, outline: 'none', boxSizing: 'border-box', fontFamily: 'Inter, sans-serif',
+          }}
+        />
+      </div>
+
+      {/* ── Category tabs (dynamic & scrollable) ── */}
       <div style={{
         display: 'flex', gap: 6, marginBottom: 16,
         overflowX: 'auto', scrollbarWidth: 'none',
         WebkitOverflowScrolling: 'touch',
         paddingBottom: 2,
       }}>
-        {TABS.map(tab => (
+        {dynamicTabs.map(tab => (
           <button
             key={tab}
             onClick={() => setActiveTab(tab)}

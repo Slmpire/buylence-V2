@@ -166,13 +166,17 @@ router.get('/by-category', asyncHandler(async (req, res) => {
   res.json({ sections, totalProducts: products.length })
 }))
 
-// GET /api/products/mine — vendor's own products (real prices, deals not applied)
+// GET /api/products/mine — vendor's own active products (real prices, deals not applied)
 router.get('/mine', authenticate, requireRole('VENDOR'), asyncHandler(async (req, res) => {
   const vendor = await prisma.vendor.findUnique({ where: { userId: req.user.id } })
   if (!vendor) return res.status(404).json({ error: 'Vendor profile not found.' })
 
+  const includeArchived = req.query.includeArchived === 'true'
   const products = await prisma.product.findMany({
-    where: { vendorId: vendor.id },
+    where: {
+      vendorId: vendor.id,
+      ...(!includeArchived && { isActive: true }),
+    },
     include: { units: UNITS_INCLUDE },
     orderBy: { createdAt: 'desc' },
   })
@@ -348,6 +352,16 @@ router.get('/:id', asyncHandler(async (req, res) => {
   res.json({ product: withDealsOnProduct(product) })
 }))
 
+function sanitizeImages(images) {
+  if (!Array.isArray(images)) return undefined
+  return images
+    .filter(v => typeof v === 'string')
+    .map(v => v.trim())
+    .filter(v => v && (/^https?:\/\//i.test(v) || /^data:image\/(jpeg|jpg|png|webp);base64,/i.test(v)))
+    .filter(v => v.length < 900000)
+    .slice(0, 4)
+}
+
 // POST /api/products
 // Vendor only — create a new product with its ways of buying (units)
 router.post('/', authenticate, requireRole('VENDOR'), asyncHandler(async (req, res) => {
@@ -371,6 +385,8 @@ router.post('/', authenticate, requireRole('VENDOR'), asyncHandler(async (req, r
   const { units, error } = cleanUnits(unitInput)
   if (error) return res.status(400).json({ error })
 
+  const cleanImages = sanitizeImages(images) || []
+
   const product = await prisma.product.create({
     data: {
       vendorId: req.user.vendor.id,
@@ -378,7 +394,7 @@ router.post('/', authenticate, requireRole('VENDOR'), asyncHandler(async (req, r
       description,
       category,
       sku,
-      images: images || [],
+      images: cleanImages,
       availableHalls: availableHalls || [],
       flashDeal: flashDeal || false,
       ...mirrorFields(units),
@@ -447,7 +463,7 @@ router.patch('/:id', authenticate, requireRole('VENDOR'), asyncHandler(async (re
         ...(description !== undefined && { description }),
         ...(category && { category }),
         ...(sku !== undefined && { sku }),
-        ...(images && { images }),
+        ...(images !== undefined && { images: sanitizeImages(images) || [] }),
         ...(availableHalls && { availableHalls }),
         ...(flashDeal !== undefined && { flashDeal }),
         ...(isActive !== undefined && { isActive }),

@@ -556,181 +556,86 @@ function StepTwo({ data, onChange, isMobile }) {
   )
 }
 
-/* ── Step 3: Security ── */
-function StepThree({ data, onChange, isMobile }) {
-  const [showPassword, setShowPassword] = useState(false)
-  const [showConfirm, setShowConfirm] = useState(false)
-
-  const checks = [
-    { label: 'At least 8 characters', met: (data.password || '').length >= 8 },
-    { label: 'One uppercase letter', met: /[A-Z]/.test(data.password || '') },
-    { label: 'One special character', met: /[^A-Za-z0-9]/.test(data.password || '') },
-    { label: 'One number', met: /\d/.test(data.password || '') },
+/* ── Step 3 — Review & Launch (no dummy password for already-authenticated users!) ── */
+function StepThree({ personal, business, agreed, onToggleAgreed, isMobile }) {
+  const rows = [
+    { label: 'Owner Name', value: personal.fullName },
+    { label: 'Email', value: personal.email },
+    { label: 'Phone', value: personal.phone },
+    { label: 'Store Name', value: business.storeName },
+    { label: 'Store Location', value: business.hall },
+    { label: 'Store Type', value: business.storeType },
+    { label: 'Categories', value: (business.categories || []).join(', ') },
+    {
+      label: 'Delivery Areas',
+      value: business.deliveryAreas?.length ? business.deliveryAreas.join(', ') : business.hall,
+    },
   ]
 
   return (
-    <div style={{ maxWidth: isMobile ? '100%' : '75%' }}>
-      {!isMobile && (
-        <>
-          <p style={{ fontSize: 10, fontWeight: 700, letterSpacing: '0.1em', color: '#9C9488', marginBottom: 8 }}>
-            STEP 3 OF 3
-          </p>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 4, marginBottom: 28 }}>
-            {[1, 2, 3].map(i => (
-              <div key={i} style={{ height: 3, borderRadius: 2, backgroundColor: '#BE864B' }} />
-            ))}
-          </div>
-        </>
-      )}
+    <div style={{ maxWidth: isMobile ? '100%' : 520 }}>
+      <p style={{ fontSize: 10, fontWeight: 700, letterSpacing: '0.12em', color: '#BE864B', margin: '0 0 8px' }}>
+        STEP 03 / 03
+      </p>
 
-      <div style={{
-        display: 'flex', alignItems: 'center',
-        justifyContent: 'space-between', marginBottom: 20,
-      }}>
-        <h1 style={{ fontSize: isMobile ? 22 : 26, fontWeight: 900, letterSpacing: '-0.5px', margin: 0, color: '#1D1D1D' }}>
-          Account Security
-        </h1>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 20 }}>
+        <div>
+          <h1 style={{ fontSize: isMobile ? 22 : 28, fontWeight: 900, letterSpacing: '-0.5px', margin: '0 0 6px', color: '#1D1D1D' }}>
+            Review &amp; Launch Store
+          </h1>
+          <p style={{ fontSize: 13, color: '#7F766B', margin: 0, lineHeight: 1.6 }}>
+            Double-check your store details below. Your existing Buylence login will manage your vendor dashboard.
+          </p>
+        </div>
         <div style={{
-          width: 36, height: 36, borderRadius: 8,
-          border: '1.5px solid #BE864B',
-          display: 'flex', alignItems: 'center',
-          justifyContent: 'center', color: '#BE864B',
-          flexShrink: 0,
+          width: 36, height: 36, borderRadius: 10,
+          backgroundColor: '#FFF3E4', color: '#BE6B1A',
+          display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
         }}>
           <Shield size={16} />
         </div>
       </div>
 
-      {/* Credentials card */}
+      {/* Summary card */}
       <div style={{
         backgroundColor: 'white',
         border: '1px solid rgba(0,0,0,0.07)',
-        borderRadius: 12, padding: isMobile ? '18px' : '22px',
-        marginBottom: 20,
+        borderRadius: 12, padding: isMobile ? '16px' : '20px 22px',
+        marginBottom: 16,
       }}>
-        <p style={{ fontSize: 14, fontWeight: 700, margin: '0 0 4px', color: '#1D1D1D' }}>
-          Create your credentials
+        <p style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.08em', color: '#9C9488', margin: '0 0 12px' }}>
+          STORE SUMMARY
         </p>
-        <p style={{ fontSize: 12, color: '#7F766B', margin: '0 0 20px', lineHeight: 1.6 }}>
-          Ensure your store remains secure by choosing a strong, unique password for your vendor dashboard.
-        </p>
-
-        {/* Password */}
-        <div style={{ marginBottom: 14 }}>
-          <label style={lbl}>Password</label>
-          <div style={{ position: 'relative' }}>
-            <span style={{
-              position: 'absolute', left: 12, top: '50%',
-              transform: 'translateY(-50%)',
-              color: '#BE864B', display: 'flex',
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {rows.map(r => (
+            <div key={r.label} style={{
+              display: 'flex', justifyContent: 'space-between', gap: 16,
+              paddingBottom: 8, borderBottom: '1px solid rgba(0,0,0,0.04)',
             }}>
-              <Shield size={13} />
-            </span>
-            <input
-              type={showPassword ? 'text' : 'password'}
-              value={data.password || ''}
-              onChange={e => onChange('password', e.target.value)}
-              placeholder="••••••••••••"
-              style={{ ...inp, paddingLeft: 34, paddingRight: 40, backgroundColor: '#F7F4EF', fontSize: isMobile ? 15 : 13 }}
-              onFocus={e => e.target.style.borderColor = '#BE864B'}
-              onBlur={e => e.target.style.borderColor = '#E4DDD3'}
-            />
-            <button
-              type="button"
-              onClick={() => setShowPassword(s => !s)}
-              style={{
-                position: 'absolute', right: 12, top: '50%',
-                transform: 'translateY(-50%)',
-                background: 'none', border: 'none',
-                cursor: 'pointer', color: '#9C9488',
-                fontSize: 12, fontWeight: 700,
-                fontFamily: 'Inter, sans-serif',
-                padding: 0, lineHeight: 1,
-              }}
-            >
-              {showPassword ? 'Hide' : 'Show'}
-            </button>
-          </div>
-        </div>
-
-        {/* Confirm password */}
-        <div style={{ marginBottom: 18 }}>
-          <label style={lbl}>Confirm Password</label>
-          <div style={{ position: 'relative' }}>
-            <span style={{
-              position: 'absolute', left: 12, top: '50%',
-              transform: 'translateY(-50%)',
-              color: '#BE864B', display: 'flex',
-            }}>
-              <Shield size={13} />
-            </span>
-            <input
-              type={showConfirm ? 'text' : 'password'}
-              value={data.confirmPassword || ''}
-              onChange={e => onChange('confirmPassword', e.target.value)}
-              placeholder="••••••••••••"
-              style={{ ...inp, paddingLeft: 34, paddingRight: 40, backgroundColor: '#F7F4EF', fontSize: isMobile ? 15 : 13 }}
-              onFocus={e => e.target.style.borderColor = '#BE864B'}
-              onBlur={e => e.target.style.borderColor = '#E4DDD3'}
-            />
-            <button
-              type="button"
-              onClick={() => setShowConfirm(s => !s)}
-              style={{
-                position: 'absolute', right: 12, top: '50%',
-                transform: 'translateY(-50%)',
-                background: 'none', border: 'none',
-                cursor: 'pointer', color: '#9C9488',
-                fontSize: 12, fontWeight: 700,
-                fontFamily: 'Inter, sans-serif',
-                padding: 0, lineHeight: 1,
-              }}
-            >
-              {showConfirm ? 'Hide' : 'Show'}
-            </button>
-          </div>
-        </div>
-
-        {/* Password checks */}
-        <div style={{
-          display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr',
-          gap: 8, padding: '14px',
-          backgroundColor: '#F7F4EF', borderRadius: 8,
-        }}>
-          {checks.map(c => (
-            <div key={c.label} style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-              <div style={{
-                width: 14, height: 14, borderRadius: '50%',
-                border: `2px solid ${c.met ? '#BE864B' : '#D3D1C7'}`,
-                backgroundColor: c.met ? '#BE864B' : 'white',
-                flexShrink: 0,
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-              }}>
-                {c.met && (
-                  <span style={{ color: 'white', fontSize: 8, fontWeight: 900 }}>✓</span>
-                )}
-              </div>
-              <span style={{ fontSize: 11, color: c.met ? '#BE864B' : '#9C9488' }}>
-                {c.label}
-              </span>
+              <span style={{ fontSize: 12, color: '#8C8479', flexShrink: 0 }}>{r.label}</span>
+              <span style={{ fontSize: 12.5, fontWeight: 700, color: '#1D1D1D', textAlign: 'right' }}>{r.value || '—'}</span>
             </div>
           ))}
         </div>
       </div>
 
-      {/* OAU watermark */}
-      <div style={{ textAlign: 'center', marginBottom: 20, opacity: 0.15 }}>
-        <div style={{
-          width: 60, height: 60, borderRadius: '50%',
-          border: '2px solid #1D1D1D',
-          margin: '0 auto',
-          display: 'flex', alignItems: 'center',
-          justifyContent: 'center',
-          fontSize: 20,
-        }}>
-          🎓
-        </div>
-      </div>
+      {/* Terms agreement */}
+      <label style={{
+        display: 'flex', alignItems: 'flex-start', gap: 10,
+        padding: '14px 16px', backgroundColor: '#FFF8F2',
+        border: `1.5px solid ${agreed ? '#16A34A' : '#F0D9C0'}`,
+        borderRadius: 10, cursor: 'pointer',
+      }}>
+        <input
+          type="checkbox"
+          checked={agreed}
+          onChange={e => onToggleAgreed(e.target.checked)}
+          style={{ width: 17, height: 17, marginTop: 2, accentColor: '#16A34A', cursor: 'pointer', flexShrink: 0 }}
+        />
+        <span style={{ fontSize: 12, color: '#39332E', lineHeight: 1.6 }}>
+          I confirm my store information is accurate and agree to fulfill paid Buylence Escrow orders promptly via Instant Delivery or Bulk Pickup batches.
+        </span>
+      </label>
     </div>
   )
 }
@@ -745,6 +650,7 @@ export default function VendorOnboarding() {
   const [loading, setLoading] = useState(false)
   const [submitted, setSubmitted] = useState(false)
   const [error, setError] = useState('')
+  const [agreed, setAgreed] = useState(true)
 
   const [personal, setPersonal] = useState({
     fullName: user?.fullName || '',
@@ -761,9 +667,17 @@ export default function VendorOnboarding() {
     description: '',
     categories: [],
   })
-  const [security, setSecurity] = useState({
-    password: '', confirmPassword: '',
-  })
+
+  // Keep personal fields synced once auth loads
+  useEffect(() => {
+    if (user) {
+      setPersonal(prev => ({
+        fullName: prev.fullName || user.fullName || '',
+        email: prev.email || user.email || '',
+        phone: prev.phone || user.phone || '',
+      }))
+    }
+  }, [user])
 
   useEffect(() => {
     if (isLoggedIn && user?.role === 'VENDOR' && user?.vendor?.onboarded) {
@@ -773,24 +687,20 @@ export default function VendorOnboarding() {
 
   function updatePersonal(k, v) { setPersonal(p => ({ ...p, [k]: v })) }
   function updateBusiness(k, v) { setBusiness(p => ({ ...p, [k]: v })) }
-  function updateSecurity(k, v) { setSecurity(p => ({ ...p, [k]: v })) }
 
   function validate() {
     if (step === 1) {
-      if (!personal.fullName) return 'Please enter your full name.'
-      if (!personal.email) return 'Please enter your email address.'
-      if (!personal.phone) return 'Please enter your phone number.'
+      if (!personal.fullName?.trim()) return 'Please enter your full name.'
+      if (!personal.email?.trim()) return 'Please enter your email address.'
+      if (!personal.phone?.trim()) return 'Please enter your phone number.'
     }
     if (step === 2) {
-      if (!business.storeName) return 'Please enter your store name.'
+      if (!business.storeName?.trim()) return 'Please enter your store name.'
       if (!business.hall.trim()) return 'Please choose or type your store location.'
       if (!business.categories?.length) return 'Please select at least one category.'
     }
     if (step === 3) {
-      if (!security.password || security.password.length < 8)
-        return 'Password must be at least 8 characters.'
-      if (security.password !== security.confirmPassword)
-        return 'Passwords do not match.'
+      if (!agreed) return 'Please tick the confirmation checkbox to launch your store.'
     }
     return null
   }
@@ -847,6 +757,49 @@ export default function VendorOnboarding() {
     }
   }
 
+  // Require sign-in before onboarding so launch never fails with 401
+  if (!isLoggedIn) {
+    return (
+      <div style={{
+        minHeight: '100vh', backgroundColor: '#F7F4EF',
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+        padding: 24, fontFamily: 'Inter, sans-serif',
+      }}>
+        <div style={{
+          backgroundColor: 'white', border: '1px solid rgba(0,0,0,0.08)',
+          borderRadius: 16, padding: '28px 24px', maxWidth: 420, textAlign: 'center',
+        }}>
+          <h1 style={{ fontSize: 22, fontWeight: 900, margin: '0 0 8px', color: '#1D1D1D' }}>
+            Sign in to launch your store
+          </h1>
+          <p style={{ fontSize: 13, color: '#7F766B', margin: '0 0 22px', lineHeight: 1.6 }}>
+            Create a free Buylence account or sign in first — your vendor store will be linked directly to your account.
+          </p>
+          <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
+            <button
+              onClick={() => navigate('/signup?role=VENDOR')}
+              style={{
+                padding: '11px 20px', background: 'linear-gradient(90deg, #9A662F 0%, #D09A5F 100%)',
+                color: 'white', border: 'none', borderRadius: 8, fontWeight: 700, fontSize: 13, cursor: 'pointer',
+              }}
+            >
+              Create Account
+            </button>
+            <button
+              onClick={() => navigate('/login')}
+              style={{
+                padding: '11px 20px', backgroundColor: 'white', color: '#1D1D1D',
+                border: '1.5px solid #E4DDD3', borderRadius: 8, fontWeight: 700, fontSize: 13, cursor: 'pointer',
+              }}
+            >
+              Sign In
+            </button>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   // Success screen
   if (submitted) {
     return (
@@ -866,11 +819,11 @@ export default function VendorOnboarding() {
             <Rocket size={30} color="#16A34A" />
           </div>
           <h1 style={{ fontSize: isMobile ? 22 : 24, fontWeight: 900, marginBottom: 10, color: '#1D1D1D', letterSpacing: '-0.3px' }}>
-            Your store is launching! 🎉
+            Your store is live! 🎉
           </h1>
           <p style={{ fontSize: 13, color: '#7F766B', lineHeight: 1.7, marginBottom: 28 }}>
-            <strong style={{ color: '#1D1D1D' }}>{business.storeName}</strong> is under review.
-            We'll notify you within 24 hours on WhatsApp once approved.
+            <strong style={{ color: '#1D1D1D' }}>{business.storeName}</strong> is ready on Buylence!
+            We sent a welcome confirmation to your email &amp; in-app notifications. Head to your dashboard to add your first products.
           </p>
           <div style={{ display: 'flex', gap: 12, justifyContent: 'center', flexDirection: isMobile ? 'column' : 'row' }}>
             <button
@@ -944,7 +897,15 @@ export default function VendorOnboarding() {
         }}>
           {step === 1 && <StepOne data={personal} onChange={updatePersonal} isMobile={isMobile} />}
           {step === 2 && <StepTwo data={business} onChange={updateBusiness} isMobile={isMobile} />}
-          {step === 3 && <StepThree data={security} onChange={updateSecurity} isMobile={isMobile} />}
+          {step === 3 && (
+            <StepThree
+              personal={personal}
+              business={business}
+              agreed={agreed}
+              onToggleAgreed={setAgreed}
+              isMobile={isMobile}
+            />
+          )}
 
           {/* Error */}
           {error && (
@@ -1005,7 +966,7 @@ export default function VendorOnboarding() {
                   width: isMobile ? '100%' : 'auto',
                 }}
               >
-                {step === 1 ? 'Continue to Business Info' : 'Continue to Security'}
+                {step === 1 ? 'Continue to Business Info' : 'Review & Launch'}
                 <ArrowRight size={14} />
               </button>
             ) : (

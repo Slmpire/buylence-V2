@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Upload, ArrowLeft, X } from 'lucide-react'
+import { Upload, ArrowLeft, X, Link as LinkIcon } from 'lucide-react'
 import VendorLayout from '../../components/vendor/VendorLayout'
 import UnitsEditor, { emptyUnit, unitsToPayload } from '../../components/vendor/UnitsEditor'
 import LocationMultiSelect from '../../components/common/LocationMultiSelect'
@@ -8,6 +8,7 @@ import { Spinner } from '../../components/common/GlobalLoader'
 import { PRODUCT_CATEGORIES } from '../../constants/productOptions'
 import useAuthStore from '../../store/authStore'
 import { useIsMobile } from '../../hooks/useWindowSize'
+import { compressImageFile } from '../../lib/imageUpload'
 import api from '../../lib/axios'
 import { toast } from '../../store/toastStore'
 
@@ -16,7 +17,9 @@ export default function AddProduct() {
   const isMobile = useIsMobile()
   const user = useAuthStore(s => s.user)
 
-  const [images, setImages] = useState([])
+  const [images, setImages] = useState([]) // Array of compressed data URLs or https URLs
+  const [imageUrlInput, setImageUrlInput] = useState('')
+  const [processingImg, setProcessingImg] = useState(false)
   const [units, setUnits] = useState([emptyUnit()])
   const [form, setForm] = useState({
     name: '', category: '', description: '', sku: '',
@@ -49,9 +52,35 @@ export default function AddProduct() {
     setForm(p => ({ ...p, [k]: v }))
   }
 
-  function handleImageUpload(e) {
-    const files = Array.from(e.target.files)
-    setImages(prev => [...prev, ...files].slice(0, 4))
+  async function handleImageUpload(e) {
+    const files = Array.from(e.target.files || [])
+    e.target.value = ''
+    if (!files.length) return
+    setProcessingImg(true)
+    try {
+      const remaining = Math.max(0, 4 - images.length)
+      const picked = files.slice(0, remaining)
+      const compressed = []
+      for (const f of picked) {
+        const dataUrl = await compressImageFile(f)
+        compressed.push(dataUrl)
+      }
+      setImages(prev => [...prev, ...compressed].slice(0, 4))
+    } catch (err) {
+      toast.error(err.message || 'Could not process image.')
+    } finally {
+      setProcessingImg(false)
+    }
+  }
+
+  function addImageUrl() {
+    const url = imageUrlInput.trim()
+    if (!/^https?:\/\/.+/i.test(url)) {
+      return toast.error('Please enter a valid image URL starting with https://')
+    }
+    if (images.length >= 4) return toast.error('Maximum 4 photos per product.')
+    setImages(prev => [...prev, url])
+    setImageUrlInput('')
   }
 
   const ready =
@@ -77,10 +106,10 @@ export default function AddProduct() {
         description: form.description || '',
         sku: form.sku || null,
         availableHalls: form.availableHalls,
-        images: [],
+        images,
         units: unitsToPayload(filled),
       })
-      toast.success('Product published. Students can order it now.')
+      toast.success('Product published! Students can order it now.')
       navigate('/vendor/products')
     } catch (err) {
       console.error(err)
@@ -242,44 +271,70 @@ export default function AddProduct() {
             borderRadius: 12, padding: isMobile ? '16px' : '20px',
           }}>
             <p style={{ fontSize: 13, fontWeight: 700, margin: '0 0 4px', color: '#1D1D1D' }}>
-              Product Images
+              Product Photos ({images.length}/4)
             </p>
-            <p style={{ fontSize: 11, color: '#B45309', margin: '0 0 14px', lineHeight: 1.5 }}>
-              Photo upload isn't connected yet, so new products show a placeholder image for now.
+            <p style={{ fontSize: 11, color: '#7F766B', margin: '0 0 12px', lineHeight: 1.5 }}>
+              Upload up to 4 clear photos from your phone/laptop or paste an image URL. First photo is the cover.
             </p>
 
-            <label htmlFor="img-upload" style={{ cursor: 'pointer' }}>
+            <label htmlFor="img-upload" style={{ cursor: images.length >= 4 ? 'not-allowed' : 'pointer' }}>
               <div style={{
                 border: '2px dashed #E4DDD3',
-                borderRadius: 10, padding: '24px 16px',
+                borderRadius: 10, padding: '20px 14px',
                 display: 'flex', flexDirection: 'column',
-                alignItems: 'center', gap: 8,
+                alignItems: 'center', gap: 6,
                 backgroundColor: '#F7F4EF',
+                opacity: images.length >= 4 ? 0.5 : 1,
               }}>
-                <Upload size={22} color="#9C9488" />
-                <p style={{ fontSize: 12, color: '#7F766B', margin: 0, textAlign: 'center' }}>
-                  Tap to preview photos
+                <Upload size={20} color="#BE6B1A" />
+                <p style={{ fontSize: 12, color: '#1D1D1D', fontWeight: 700, margin: 0, textAlign: 'center' }}>
+                  {processingImg ? 'Optimizing photo…' : images.length >= 4 ? 'Maximum 4 photos added' : 'Tap to upload photos'}
                 </p>
                 <p style={{ fontSize: 10, color: '#9C9488', margin: 0 }}>
-                  PNG, JPG up to 5MB each
+                  JPG, PNG, WebP · Auto-compressed for fast loading
                 </p>
               </div>
             </label>
             <input
               id="img-upload" type="file"
               accept="image/*" multiple
+              disabled={images.length >= 4 || processingImg}
               style={{ display: 'none' }}
               onChange={handleImageUpload}
             />
 
+            {/* Optional direct image URL */}
+            <div style={{ display: 'flex', gap: 6, marginTop: 10 }}>
+              <input
+                type="url"
+                value={imageUrlInput}
+                onChange={e => setImageUrlInput(e.target.value)}
+                placeholder="Or paste https:// image URL"
+                style={{ ...inp, padding: '8px 10px', fontSize: 11.5 }}
+              />
+              <button
+                type="button"
+                onClick={addImageUrl}
+                disabled={images.length >= 4}
+                style={{
+                  padding: '8px 10px', borderRadius: 8, border: '1px solid #E4DDD3',
+                  backgroundColor: 'white', color: '#1D1D1D', fontSize: 11, fontWeight: 700,
+                  cursor: images.length >= 4 ? 'not-allowed' : 'pointer', flexShrink: 0,
+                  display: 'inline-flex', alignItems: 'center', gap: 4,
+                }}
+              >
+                <LinkIcon size={12} /> Add
+              </button>
+            </div>
+
             {images.length > 0 && (
               <div style={{ display: 'grid', gridTemplateColumns: isMobile ? 'repeat(4, 1fr)' : '1fr 1fr', gap: 8, marginTop: 12 }}>
                 {images.map((img, i) => (
-                  <div key={i} style={{ position: 'relative', borderRadius: 8, overflow: 'hidden' }}>
+                  <div key={i} style={{ position: 'relative', borderRadius: 8, overflow: 'hidden', border: '1px solid #E4DDD3' }}>
                     <img
-                      src={URL.createObjectURL(img)}
-                      alt={`upload ${i}`}
-                      style={{ width: '100%', height: isMobile ? 60 : 80, objectFit: 'cover', display: 'block' }}
+                      src={img}
+                      alt={`Product ${i + 1}`}
+                      style={{ width: '100%', height: isMobile ? 64 : 84, objectFit: 'cover', display: 'block' }}
                     />
                     {i === 0 && (
                       <span style={{
@@ -292,12 +347,13 @@ export default function AddProduct() {
                       </span>
                     )}
                     <button
+                      type="button"
                       onClick={() => setImages(prev => prev.filter((_, idx) => idx !== i))}
                       aria-label="Remove photo"
                       style={{
                         position: 'absolute', top: 4, right: 4,
                         width: 18, height: 18, borderRadius: '50%',
-                        backgroundColor: 'rgba(0,0,0,0.5)',
+                        backgroundColor: 'rgba(0,0,0,0.6)',
                         border: 'none', cursor: 'pointer',
                         display: 'flex', alignItems: 'center', justifyContent: 'center',
                         color: 'white',

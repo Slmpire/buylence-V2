@@ -17,7 +17,7 @@ const {
   DEFAULT_PICKUP_POINTS, resolveLocationMeta, getBulkSlots,
   calculateInstantFee, calculateBulkFee, calculateServiceFee,
 } = require('../services/deliveryPricing.service')
-const { sendVerificationCodeEmail } = require('../services/emailService')
+const { sendVerificationCodeEmail, sendEscrowReleasedEmail } = require('../services/emailService')
 
 class StockError extends Error {}
 
@@ -472,7 +472,7 @@ router.get('/', authenticate, asyncHandler(async (req, res) => {
     prisma.order.findMany({
       where,
       include: {
-        items: true,
+        items: { include: { product: { select: { images: true } } } },
         vendor: { select: { storeName: true, hall: true, logoUrl: true } },
         rider: { select: { user: { select: { fullName: true, phone: true } } } },
         pickupPoint: true,
@@ -577,7 +577,13 @@ router.get('/:id', authenticate, asyncHandler(async (req, res) => {
 
 // POST /api/orders/:id/confirm-receipt — buyer
 router.post('/:id/confirm-receipt', authenticate, asyncHandler(async (req, res) => {
-  const order = await prisma.order.findUnique({ where: { id: req.params.id } })
+  const order = await prisma.order.findUnique({
+    where: { id: req.params.id },
+    include: {
+      buyer: { select: { email: true, fullName: true } },
+      vendor: { select: { userId: true, storeName: true, user: { select: { email: true } } } },
+    },
+  })
 
   if (!order) return res.status(404).json({ error: 'Order not found.' })
   if (order.buyerId !== req.user.id) return res.status(403).json({ error: 'Only the buyer can confirm receipt.' })
@@ -604,7 +610,36 @@ router.post('/:id/confirm-receipt', authenticate, asyncHandler(async (req, res) 
     type: 'ORDER',
     link: `/orders/${order.id}`,
     category: 'orderUpdates',
+    skipEmail: true,
   }).catch(() => {})
+
+  if (order.buyer?.email) {
+    sendEscrowReleasedEmail(order.buyer.email, {
+      recipientName: order.buyer.fullName,
+      role: 'buyer',
+      order,
+    }).catch(() => {})
+  }
+
+  // Also notify the vendor that escrow has been released!
+  if (order.vendor?.userId) {
+    notifyUser(order.vendor.userId, {
+      title: `Escrow Released (${order.orderNumber})`,
+      message: `Buyer confirmed delivery! ₦${Number(order.subtotal || order.total).toLocaleString()} has been released to your earnings.`,
+      type: 'PAYMENT',
+      link: '/vendor/earnings',
+      category: 'orderUpdates',
+      skipEmail: true,
+    }).catch(() => {})
+
+    if (order.vendor.user?.email) {
+      sendEscrowReleasedEmail(order.vendor.user.email, {
+        recipientName: order.vendor.storeName,
+        role: 'vendor',
+        order,
+      }).catch(() => {})
+    }
+  }
 
   res.json({ order: updated, message: 'Receipt confirmed. Payment has been released to the vendor.' })
 }))
@@ -762,6 +797,23 @@ router.post('/:id/cancel', authenticate, asyncHandler(async (req, res) => {
     link: `/orders/${order.id}`,
     category: 'orderUpdates',
   }).catch(() => {})
+
+  // Notify vendor if a paid order was cancelled by the buyer
+  if (isBuyer && order.paymentStatus !== 'PENDING') {
+    prisma.vendor.findUnique({ where: { id: order.vendorId }, select: { userId: true } })
+      .then(v => {
+        if (v?.userId) {
+          return notifyUser(v.userId, {
+            title: `Order Cancelled (${order.orderNumber})`,
+            message: `The buyer cancelled order ${order.orderNumber}. Stock has been restored automatically.`,
+            type: 'ORDER',
+            link: '/vendor/delivery',
+            category: 'orderUpdates',
+          })
+        }
+      })
+      .catch(() => {})
+  }
 
   res.json({
     order: updated,

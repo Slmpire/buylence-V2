@@ -4,6 +4,8 @@ const authenticate = require('../middleware/auth')
 const requireRole = require('../middleware/requireRole')
 const asyncHandler = require('express-async-handler')
 const prisma = require('../utils/prisma')
+const { notifyUser } = require('../controllers/notification.controller')
+const { sendVendorWelcomeEmail } = require('../services/emailService')
 
 // "" / null / undefined -> null, otherwise a number (NaN if invalid)
 function toNum(v) {
@@ -135,35 +137,55 @@ router.patch('/me', authenticate, requireRole('VENDOR'), asyncHandler(async (req
 router.get('/me/dashboard', authenticate, requireRole('VENDOR'), asyncHandler(async (req, res) => {
   const vendorId = req.user.vendor.id
 
-  const [totalProducts, activeOrders, totalEarnings] = await Promise.all([
+  const paidFilter = {
+    OR: [
+      { paymentMethod: 'PAY_ON_DELIVERY' },
+      { paymentStatus: { not: 'PENDING' } },
+    ],
+  }
+
+  const [totalProducts, activeOrders, totalEarnings, escrowHeld] = await Promise.all([
     prisma.product.count({ where: { vendorId, isActive: true } }),
     prisma.order.count({
       where: {
         vendorId,
+        ...paidFilter,
         status: { notIn: ['CANCELLED', 'CONFIRMED_BY_BUYER'] },
       },
     }),
     prisma.order.aggregate({
       where: { vendorId, paymentStatus: 'RELEASED' },
-      _sum: { total: true },
+      _sum: { subtotal: true, total: true },
+    }),
+    prisma.order.aggregate({
+      where: { vendorId, paymentStatus: 'HELD_IN_ESCROW', status: { not: 'CANCELLED' } },
+      _sum: { subtotal: true, total: true },
     }),
   ])
 
   const recentOrders = await prisma.order.findMany({
-    where: { vendorId },
+    where: { vendorId, ...paidFilter },
     include: {
       buyer: { select: { fullName: true, hall: true } },
-      items: true,
+      items: { include: { product: { select: { images: true } } } },
     },
     orderBy: { createdAt: 'desc' },
-    take: 5,
+    take: 8,
   })
 
+  const earnedAmount = totalEarnings._sum.subtotal ?? totalEarnings._sum.total ?? 0
+  const pendingEscrow = escrowHeld._sum.subtotal ?? escrowHeld._sum.total ?? 0
+
   res.json({
+    totalProducts,
+    activeOrders,
+    totalEarnings: earnedAmount,
+    pendingEscrow,
     stats: {
       totalProducts,
       activeOrders,
-      totalEarnings: totalEarnings._sum.total || 0,
+      totalEarnings: earnedAmount,
+      pendingEscrow,
     },
     recentOrders,
   })
@@ -180,34 +202,68 @@ router.get('/me/earnings', authenticate, requireRole('VENDOR'), asyncHandler(asy
   weekStart.setDate(now.getDate() - (now.getDay() === 0 ? 6 : now.getDay() - 1))
   weekStart.setHours(0, 0, 0, 0)
   const monthStart = new Date(now.getFullYear(), now.getMonth(), 1)
+  const yearStart = new Date(now.getFullYear(), 0, 1)
 
-  const [today, thisWeek, thisMonth, allTime] = await Promise.all([
-    prisma.order.aggregate({
-      where: { vendorId: vendor.id, paymentStatus: 'RELEASED', escrowReleasedAt: { gte: todayStart } },
-      _sum: { total: true }, _count: true,
-    }),
-    prisma.order.aggregate({
-      where: { vendorId: vendor.id, paymentStatus: 'RELEASED', escrowReleasedAt: { gte: weekStart } },
-      _sum: { total: true }, _count: true,
-    }),
-    prisma.order.aggregate({
-      where: { vendorId: vendor.id, paymentStatus: 'RELEASED', escrowReleasedAt: { gte: monthStart } },
-      _sum: { total: true }, _count: true,
-    }),
-    prisma.order.aggregate({
+  const [releasedOrders, escrowOrders] = await Promise.all([
+    prisma.order.findMany({
       where: { vendorId: vendor.id, paymentStatus: 'RELEASED' },
-      _sum: { total: true }, _count: true,
+      select: {
+        id: true, orderNumber: true, subtotal: true, total: true,
+        deliveryHall: true, escrowReleasedAt: true, createdAt: true,
+      },
+      orderBy: { escrowReleasedAt: 'desc' },
+    }),
+    prisma.order.aggregate({
+      where: { vendorId: vendor.id, paymentStatus: 'HELD_IN_ESCROW', status: { not: 'CANCELLED' } },
+      _sum: { subtotal: true }, _count: true,
     }),
   ])
 
+  const dayNames = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT']
+  const byDay = { MON: 0, TUE: 0, WED: 0, THU: 0, FRI: 0, SAT: 0, SUN: 0 }
+  const byMonth = {}
+
+  let todayAmt = 0, todayCount = 0
+  let weekAmt = 0, weekCount = 0
+  let monthAmt = 0, monthCount = 0
+  let allTimeAmt = 0
+
+  for (const o of releasedOrders) {
+    const amt = Number(o.subtotal ?? o.total ?? 0)
+    const dt = new Date(o.escrowReleasedAt || o.createdAt)
+    allTimeAmt += amt
+
+    if (dt >= todayStart) { todayAmt += amt; todayCount += 1 }
+    if (dt >= weekStart) {
+      weekAmt += amt
+      weekCount += 1
+      const dKey = dayNames[dt.getDay()]
+      byDay[dKey] = (byDay[dKey] || 0) + amt
+    }
+    if (dt >= monthStart) { monthAmt += amt; monthCount += 1 }
+    if (dt >= yearStart) {
+      const m = dt.getMonth()
+      byMonth[m] = (byMonth[m] || 0) + amt
+    }
+  }
+
+  const recentPayouts = releasedOrders.slice(0, 15).map(o => ({
+    id: o.id,
+    amount: Number(o.subtotal ?? o.total ?? 0),
+    bank: `Order ${o.orderNumber} (${o.deliveryHall})`,
+    createdAt: o.escrowReleasedAt || o.createdAt,
+    status: 'completed',
+  }))
+
   res.json({
-    today: { amount: today._sum.total || 0, deliveries: today._count },
-    thisWeek: { amount: thisWeek._sum.total || 0, deliveries: thisWeek._count },
-    thisMonth: { amount: thisMonth._sum.total || 0, deliveries: thisMonth._count },
-    allTime: { amount: allTime._sum.total || 0, deliveries: allTime._count },
-    recentWithdrawals: [],
-    weekly: { byDay: {} },
-    monthly: { byMonth: {} },
+    today: { amount: todayAmt, deliveries: todayCount },
+    thisWeek: { amount: weekAmt, deliveries: weekCount },
+    thisMonth: { amount: monthAmt, deliveries: monthCount },
+    allTime: { amount: allTimeAmt, deliveries: releasedOrders.length },
+    escrowHeld: { amount: escrowOrders._sum.subtotal || 0, count: escrowOrders._count || 0 },
+    recentWithdrawals: recentPayouts,
+    weekly: { byDay },
+    monthly: { byMonth },
   })
 }))
 
@@ -253,6 +309,22 @@ router.post('/onboard', authenticate, asyncHandler(async (req, res) => {
       data: { role: 'VENDOR' },
     }),
   ])
+
+  notifyUser(req.user.id, {
+    title: `Store "${vendor.storeName}" is live!`,
+    message: 'Your vendor dashboard is ready. Add your products and stock to start receiving orders.',
+    type: 'INFO',
+    link: '/vendor/dashboard',
+    skipEmail: true,
+  }).catch(() => {})
+
+  if (req.user.email) {
+    sendVendorWelcomeEmail(req.user.email, {
+      fullName: req.user.fullName,
+      storeName: vendor.storeName,
+      hall: vendor.hall,
+    }).catch(() => {})
+  }
 
   res.status(201).json({ vendor })
 }))

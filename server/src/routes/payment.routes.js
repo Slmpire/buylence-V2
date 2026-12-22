@@ -5,13 +5,14 @@ const authenticate = require('../middleware/auth')
 const requireRole = require('../middleware/requireRole')
 const asyncHandler = require('express-async-handler')
 const prisma = require('../utils/prisma')
-const { initializePayment, verifyPayment } = require('../services/paystack.service')
+const { initializePayment, verifyPayment, getSecretKey, getPublicKey, getPaystackMode } = require('../services/paystack.service')
 const { createCashierPayment, verifyCallbackSignature } = require('../services/opay.service')
 const { notifyUser } = require('../controllers/notification.controller')
 const { notifyVendorOfNewOrder } = require('../services/orderNotifications')
+const { sendOrderPurchasedEmail } = require('../services/emailService')
 
 const toKobo = (naira) => Math.round(Number(naira) * 100)
-const frontendUrl = () => process.env.FRONTEND_URL || process.env.CLIENT_URL || 'http://localhost:5173'
+const frontendUrl = () => String(process.env.FRONTEND_URL || process.env.CLIENT_URL || 'http://localhost:5173').trim().replace(/\/$/, '')
 
 const GROUP_INCLUDE = {
   orders: {
@@ -42,7 +43,14 @@ function checkPayment(txn, expectedNaira, label) {
 async function settleGroup(groupId, txn) {
   const group = await prisma.paymentGroup.findUnique({
     where: { id: groupId },
-    include: { orders: true },
+    include: {
+      orders: {
+        include: {
+          items: true,
+          vendor: { select: { storeName: true, hall: true } },
+        },
+      },
+    },
   })
   if (!group) return { ok: false, reason: 'Payment not found.' }
   if (group.status === 'PAID') return { ok: true }
@@ -74,14 +82,29 @@ async function settleGroup(groupId, txn) {
   if (claimed) {
     const many = group.orders.length > 1
     notifyUser(group.buyerId, {
-      title: many ? `Payment received (${group.orders.length} orders)` : `Payment received (${group.orders[0]?.orderNumber})`,
+      title: many ? `Order Purchased (${group.orders.length} orders)` : `Order Purchased (${group.orders[0]?.orderNumber})`,
       message: many
-        ? 'Your payment is held safely until you confirm each delivery.'
-        : 'Your payment is held safely until you confirm delivery.',
+        ? `Payment of ₦${Number(group.total).toLocaleString()} confirmed and held safely in Escrow until you confirm each delivery.`
+        : `Payment of ₦${Number(group.total).toLocaleString()} confirmed and held safely in Escrow until you confirm delivery.`,
       type: 'ORDER',
       link: many ? '/orders' : `/orders/${group.orders[0]?.id}`,
       category: 'orderUpdates',
+      skipEmail: true,
     }).catch(() => {})
+
+    // Send rich itemized Order Purchased receipt email to buyer
+    prisma.user.findUnique({ where: { id: group.buyerId }, select: { email: true, fullName: true } })
+      .then(buyer => {
+        if (buyer?.email) {
+          return sendOrderPurchasedEmail(buyer.email, {
+            fullName: buyer.fullName,
+            orders: group.orders,
+            grandTotal: group.total,
+            paymentMethod: group.paymentMethod,
+          })
+        }
+      })
+      .catch(() => {})
 
     // Each store only hears about its own order, and only once it is paid
     for (const order of group.orders) notifyVendorOfNewOrder(order.id)
@@ -105,12 +128,32 @@ async function settleOrder(order, txn) {
 
   if (result.count > 0) {
     notifyUser(order.buyerId, {
-      title: `Payment received (${order.orderNumber})`,
-      message: 'Your payment is held safely until you confirm delivery.',
+      title: `Order Purchased (${order.orderNumber})`,
+      message: `Payment of ₦${Number(order.total).toLocaleString()} confirmed and held safely in Escrow until you confirm delivery.`,
       type: 'ORDER',
       link: `/orders/${order.id}`,
       category: 'orderUpdates',
+      skipEmail: true,
     }).catch(() => {})
+
+    prisma.order.findUnique({
+      where: { id: order.id },
+      include: {
+        items: true,
+        vendor: { select: { storeName: true, hall: true } },
+        buyer: { select: { email: true, fullName: true } },
+      },
+    }).then(full => {
+      if (full?.buyer?.email) {
+        return sendOrderPurchasedEmail(full.buyer.email, {
+          fullName: full.buyer.fullName,
+          orders: [full],
+          grandTotal: full.total,
+          paymentMethod: full.paymentMethod,
+        })
+      }
+    }).catch(() => {})
+
     notifyVendorOfNewOrder(order.id)
   }
   return { ok: true }
@@ -197,6 +240,20 @@ function loadGroup(id) {
 }
 
 // ─────────────────────────────────────────────────────
+// PAYMENT CONFIG (safe public status for Checkout UI)
+// ─────────────────────────────────────────────────────
+
+router.get('/config', asyncHandler(async (req, res) => {
+  const paystackMode = getPaystackMode()
+  res.json({
+    paystackMode,
+    paystackEnabled: paystackMode === 'live' || paystackMode === 'test',
+    paystackPublicKey: getPublicKey() || null,
+    bankTransferEnabled: true,
+  })
+}))
+
+// ─────────────────────────────────────────────────────
 // PAYSTACK
 // ─────────────────────────────────────────────────────
 
@@ -205,6 +262,13 @@ router.post('/initialize', authenticate, asyncHandler(async (req, res) => {
   const target = await resolveTarget(req)
   if (target.error) return res.status(target.error[0]).json({ error: target.error[1] })
   if (target.method !== 'PAYSTACK') return res.status(400).json({ error: 'This order is not a Paystack order.' })
+
+  const mode = getPaystackMode()
+  if (mode === 'unconfigured' || mode === 'invalid') {
+    return res.status(503).json({
+      error: 'Paystack is not configured on the server yet. Please use Direct Bank Transfer (Free Escrow) or add your Paystack Live/Test key.',
+    })
+  }
 
   // Unique reference per attempt, so a buyer can retry a failed payment
   const reference = `${target.label}-${Date.now().toString(36)}`
@@ -216,15 +280,21 @@ router.post('/initialize', authenticate, asyncHandler(async (req, res) => {
       amount: toKobo(target.amount),
       reference,
       callback_url: `${frontendUrl()}/order-confirmation?${target.returnQuery}`,
-      metadata: { kind: target.kind, targetId: target.id, buyerName: req.user.fullName },
+      metadata: {
+        kind: target.kind,
+        targetId: target.id,
+        buyerName: req.user.fullName,
+        orderLabel: target.label,
+      },
     })
   } catch (err) {
     console.error('Paystack initialize failed:', err.response?.data || err.message)
-    return res.status(502).json({ error: 'Could not start the payment. Please try again.' })
+    const msg = err.response?.data?.message || 'Could not start the Paystack payment. Please try again.'
+    return res.status(502).json({ error: msg })
   }
 
   await saveReference(target, 'paystackRef', reference)
-  res.json({ authorizationUrl: data.authorization_url, reference })
+  res.json({ authorizationUrl: data.authorization_url, reference, mode })
 }))
 
 // POST /api/payments/verify/:reference — called after the buyer returns from Paystack
@@ -278,8 +348,11 @@ router.post('/verify/:reference', authenticate, asyncHandler(async (req, res) =>
 // POST /api/payments/webhook — Paystack calls this directly (no login)
 router.post('/webhook', asyncHandler(async (req, res) => {
   const signature = req.headers['x-paystack-signature']
+  const secret = getSecretKey()
+  if (!secret) return res.sendStatus(503)
+
   const expected = crypto
-    .createHmac('sha512', process.env.PAYSTACK_SECRET_KEY || '')
+    .createHmac('sha512', secret)
     .update(req.rawBody || '')
     .digest('hex')
 

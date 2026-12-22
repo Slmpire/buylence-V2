@@ -1,12 +1,13 @@
 import { useState, useEffect } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { ArrowLeft } from 'lucide-react'
+import { ArrowLeft, Upload, X, Link as LinkIcon } from 'lucide-react'
 import VendorLayout from '../../components/vendor/VendorLayout'
 import UnitsEditor, { emptyUnit, unitFromServer, unitsToPayload } from '../../components/vendor/UnitsEditor'
 import LocationMultiSelect from '../../components/common/LocationMultiSelect'
 import { Spinner, PageLoader } from '../../components/common/GlobalLoader'
 import { PRODUCT_CATEGORIES } from '../../constants/productOptions'
 import { useIsMobile } from '../../hooks/useWindowSize'
+import { compressImageFile } from '../../lib/imageUpload'
 import api from '../../lib/axios'
 import { toast } from '../../store/toastStore'
 
@@ -19,6 +20,9 @@ export default function EditProduct() {
     name: '', category: '', description: '', sku: '',
     availableHalls: [],
   })
+  const [images, setImages] = useState([])
+  const [imageUrlInput, setImageUrlInput] = useState('')
+  const [processingImg, setProcessingImg] = useState(false)
   const [units, setUnits] = useState([emptyUnit()])
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -36,6 +40,7 @@ export default function EditProduct() {
           sku: p.sku || '',
           availableHalls: p.availableHalls || [],
         })
+        setImages(Array.isArray(p.images) ? p.images : [])
 
         if (p.units?.length) {
           setUnits(p.units.map(unitFromServer))
@@ -59,6 +64,35 @@ export default function EditProduct() {
     setError('')
   }
 
+  async function handleImageUpload(e) {
+    const files = Array.from(e.target.files || [])
+    e.target.value = ''
+    if (!files.length) return
+    setProcessingImg(true)
+    try {
+      const remaining = Math.max(0, 4 - images.length)
+      const compressed = []
+      for (const f of files.slice(0, remaining)) {
+        compressed.push(await compressImageFile(f))
+      }
+      setImages(prev => [...prev, ...compressed].slice(0, 4))
+    } catch (err) {
+      toast.error(err.message || 'Could not process image.')
+    } finally {
+      setProcessingImg(false)
+    }
+  }
+
+  function addImageUrl() {
+    const url = imageUrlInput.trim()
+    if (!/^https?:\/\/.+/i.test(url)) {
+      return toast.error('Please enter a valid image URL starting with https://')
+    }
+    if (images.length >= 4) return toast.error('Maximum 4 photos per product.')
+    setImages(prev => [...prev, url])
+    setImageUrlInput('')
+  }
+
   async function handleSave() {
     if (!form.name.trim()) return setError('Please enter a product name.')
     if (!form.category) return setError('Please select a category.')
@@ -77,6 +111,7 @@ export default function EditProduct() {
         description: form.description || '',
         sku: form.sku || null,
         availableHalls: form.availableHalls,
+        images,
         units: unitsToPayload(units),
       })
       toast.success('Product updated.')
@@ -224,6 +259,90 @@ export default function EditProduct() {
             value={form.availableHalls}
             onChange={areas => handleChange('availableHalls', areas)}
           />
+        </div>
+
+        {/* Product Photos */}
+        <div style={card}>
+          <p style={{ fontSize: 13, fontWeight: 700, margin: '0 0 4px', color: '#1D1D1D' }}>
+            Product Photos ({images.length}/4)
+          </p>
+          <p style={{ fontSize: 12, color: '#7F766B', margin: '0 0 12px' }}>
+            Upload new photos or paste an image link. The first photo appears as the product cover.
+          </p>
+
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+            <label
+              htmlFor="edit-img-upload"
+              style={{
+                display: 'inline-flex', alignItems: 'center', gap: 6,
+                padding: '9px 14px', borderRadius: 8,
+                border: '1.5px dashed #BE864B', backgroundColor: '#FFF8F2',
+                color: '#9A5412', fontSize: 12, fontWeight: 700,
+                cursor: images.length >= 4 ? 'not-allowed' : 'pointer',
+                opacity: images.length >= 4 ? 0.5 : 1,
+              }}
+            >
+              <Upload size={14} />
+              {processingImg ? 'Optimizing…' : 'Upload Photo'}
+            </label>
+            <input
+              id="edit-img-upload" type="file" accept="image/*" multiple
+              disabled={images.length >= 4 || processingImg}
+              style={{ display: 'none' }}
+              onChange={handleImageUpload}
+            />
+            <div style={{ display: 'flex', gap: 6, flex: 1, minWidth: 200 }}>
+              <input
+                type="url"
+                value={imageUrlInput}
+                onChange={e => setImageUrlInput(e.target.value)}
+                placeholder="Or paste https:// image URL"
+                style={{ ...inp, padding: '8px 12px', fontSize: 12 }}
+              />
+              <button
+                type="button"
+                onClick={addImageUrl}
+                disabled={images.length >= 4}
+                style={{
+                  padding: '8px 12px', borderRadius: 8, border: '1px solid #E4DDD3',
+                  backgroundColor: 'white', color: '#1D1D1D', fontSize: 12, fontWeight: 700,
+                  cursor: images.length >= 4 ? 'not-allowed' : 'pointer', flexShrink: 0,
+                  display: 'inline-flex', alignItems: 'center', gap: 4,
+                }}
+              >
+                <LinkIcon size={12} /> Add
+              </button>
+            </div>
+          </div>
+
+          {images.length > 0 && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(90px, 1fr))', gap: 10 }}>
+              {images.map((img, i) => (
+                <div key={i} style={{ position: 'relative', borderRadius: 8, overflow: 'hidden', border: '1px solid #E4DDD3' }}>
+                  <img src={img} alt={`Product ${i + 1}`} style={{ width: '100%', height: 84, objectFit: 'cover', display: 'block' }} />
+                  {i === 0 && (
+                    <span style={{
+                      position: 'absolute', top: 4, left: 4, backgroundColor: '#BE864B', color: 'white',
+                      fontSize: 8, fontWeight: 800, padding: '2px 5px', borderRadius: 3,
+                    }}>
+                      COVER
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setImages(prev => prev.filter((_, idx) => idx !== i))}
+                    style={{
+                      position: 'absolute', top: 4, right: 4, width: 20, height: 20, borderRadius: '50%',
+                      backgroundColor: 'rgba(0,0,0,0.6)', border: 'none', color: 'white',
+                      display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer',
+                    }}
+                  >
+                    <X size={11} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Error */}

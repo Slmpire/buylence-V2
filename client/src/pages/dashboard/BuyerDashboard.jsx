@@ -11,6 +11,7 @@ const STATUS_STYLE = {
   READY_FOR_PICKUP: { label: '● Ready', color: '#C2410C' },
   ASSIGNED_TO_RIDER: { label: '● In Transit', color: '#D97706' },
   PICKED_UP: { label: '● In Transit', color: '#D97706' },
+  AT_PICKUP_POINT: { label: '● Ready at Pickup Hub', color: '#16A34A' },
   DELIVERED_BY_RIDER: { label: '● Delivered', color: '#16A34A' },
   CONFIRMED_BY_BUYER: { label: '● Completed', color: '#16A34A' },
   CANCELLED: { label: '● Cancelled', color: '#DC2626' },
@@ -39,7 +40,9 @@ export default function BuyerDashboard() {
   }, [])
 
   const firstName = user?.fullName?.split(' ')[0] || 'Student'
-  const totalSpent = orders.reduce((s, o) => s + (o.total || 0), 0)
+  const totalSpent = orders
+    .filter(o => o.status !== 'CANCELLED' && o.paymentStatus !== 'PENDING')
+    .reduce((s, o) => s + (o.total || 0), 0)
   const recentOrders = orders.slice(0, 3)
 
   // Build "order again" from most recent delivered orders
@@ -222,7 +225,7 @@ export default function BuyerDashboard() {
                       <p style={{ fontSize: 11, color: '#9C9488' }}>Ordered {item.date}</p>
                     </div>
                     <button
-                      onClick={() => navigate('/marketplace')}
+                      onClick={() => navigate(`/orders/${item.id}`)}
                       style={{
                         padding: '6px 12px',
                         backgroundColor: '#1D1D1D', color: 'white',
@@ -232,7 +235,7 @@ export default function BuyerDashboard() {
                         fontFamily: 'Inter, sans-serif',
                       }}
                     >
-                      ADD
+                      VIEW
                     </button>
                   </div>
                 ))}
