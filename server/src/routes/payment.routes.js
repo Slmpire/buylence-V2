@@ -5,11 +5,13 @@ const authenticate = require('../middleware/auth')
 const requireRole = require('../middleware/requireRole')
 const asyncHandler = require('express-async-handler')
 const prisma = require('../utils/prisma')
-const { initializePayment, verifyPayment, getSecretKey, getPublicKey, getPaystackMode } = require('../services/paystack.service')
+const {
+  initializePayment, verifyPayment, getSecretKey, getPublicKey, getPaystackMode, getPaystackDiagnostics,
+} = require('../services/paystack.service')
 const { createCashierPayment, verifyCallbackSignature } = require('../services/opay.service')
 const { notifyUser } = require('../controllers/notification.controller')
 const { notifyVendorOfNewOrder } = require('../services/orderNotifications')
-const { sendOrderPurchasedEmail } = require('../services/emailService')
+const { sendOrderPurchasedEmail, getEmailProviderStatus } = require('../services/emailService')
 
 const toKobo = (naira) => Math.round(Number(naira) * 100)
 const frontendUrl = () => String(process.env.FRONTEND_URL || process.env.CLIENT_URL || 'http://localhost:5173').trim().replace(/\/$/, '')
@@ -244,12 +246,18 @@ function loadGroup(id) {
 // ─────────────────────────────────────────────────────
 
 router.get('/config', asyncHandler(async (req, res) => {
-  const paystackMode = getPaystackMode()
+  const diag = getPaystackDiagnostics()
+  const emailStatus = getEmailProviderStatus()
   res.json({
-    paystackMode,
-    paystackEnabled: paystackMode === 'live' || paystackMode === 'test',
+    paystackMode: diag.mode,
+    paystackEnabled: diag.mode === 'live' || diag.mode === 'test',
+    paystackSecretType: diag.secretType,
+    paystackPublicType: diag.publicType,
+    paystackKeyMismatch: diag.mismatch,
     paystackPublicKey: getPublicKey() || null,
     bankTransferEnabled: true,
+    emailProvider: emailStatus.provider,
+    emailConfigured: emailStatus.configured,
   })
 }))
 

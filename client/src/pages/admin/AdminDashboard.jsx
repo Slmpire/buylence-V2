@@ -50,6 +50,7 @@ export default function AdminDashboard() {
   const [orders, setOrders] = useState([])
   const [users, setUsers] = useState([])
   const [subscribers, setSubscribers] = useState([])
+  const [payConfig, setPayConfig] = useState(null)
   const [broadcast, setBroadcast] = useState({ subject: '', headline: '', body: '' })
   const [sendingBroadcast, setSendingBroadcast] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -73,13 +74,14 @@ export default function AdminDashboard() {
   async function fetchAll() {
     setLoading(true)
     try {
-      const [vendorsRes, ridersRes, ordersRes, usersRes, pickupRes, subRes] = await Promise.all([
+      const [vendorsRes, ridersRes, ordersRes, usersRes, pickupRes, subRes, cfgRes] = await Promise.all([
         api.get('/vendors'),
         api.get('/riders'),
         api.get('/orders/admin/all').catch(() => ({ data: { orders: [] } })),
         api.get('/auth/users').catch(() => ({ data: { users: [] } })),
         api.get('/pickup-points/admin/all').catch(() => ({ data: { pickupPoints: [], managers: [] } })),
         api.get('/newsletter/subscribers').catch(() => ({ data: { subscribers: [] } })),
+        api.get('/payments/config', { silent: true }).catch(() => ({ data: null })),
       ])
 
       const vendorList = vendorsRes.data.vendors || []
@@ -97,6 +99,7 @@ export default function AdminDashboard() {
       setPickupPoints(hubList)
       setPickupManagers(pmList)
       setSubscribers(subList)
+      setPayConfig(cfgRes.data)
       if (hubList.length > 0 && !pmForm.pickupPointId) {
         setPmForm(p => ({ ...p, pickupPointId: hubList[0].id }))
       }
@@ -310,9 +313,35 @@ export default function AdminDashboard() {
         {/* ── OVERVIEW ── */}
         {activeTab === 'Overview' && (
           <div>
-            <h1 style={{ fontSize: 22, fontWeight: 900, margin: '0 0 20px', color: '#1D1D1D', letterSpacing: '-0.3px' }}>
-              Platform Overview
-            </h1>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 20 }}>
+              <h1 style={{ fontSize: 22, fontWeight: 900, margin: 0, color: '#1D1D1D', letterSpacing: '-0.3px' }}>
+                Platform Overview
+              </h1>
+              {payConfig && (
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <span style={{
+                    fontSize: 11, fontWeight: 800, padding: '5px 11px', borderRadius: 999,
+                    backgroundColor: payConfig.paystackMode === 'live' ? '#DCFCE7' : '#FEF3C7',
+                    color: payConfig.paystackMode === 'live' ? '#166534' : '#92400E',
+                    border: `1px solid ${payConfig.paystackMode === 'live' ? '#BBF7D0' : '#FDE68A'}`,
+                  }}>
+                    Paystack: {payConfig.paystackMode === 'live'
+                      ? (payConfig.paystackKeyMismatch ? 'LIVE SECRET / TEST PUBLIC (mismatch!)' : 'LIVE PRODUCTION ✓')
+                      : payConfig.paystackMode === 'test'
+                        ? `TEST KEYS (${payConfig.paystackSecretType || 'sk_test'})`
+                        : `NOT CONFIGURED (${payConfig.paystackSecretType || 'missing'})`}
+                  </span>
+                  <span style={{
+                    fontSize: 11, fontWeight: 800, padding: '5px 11px', borderRadius: 999,
+                    backgroundColor: payConfig.emailConfigured ? '#EFF6FF' : '#FEF2F2',
+                    color: payConfig.emailConfigured ? '#1D4ED8' : '#B91C1C',
+                    border: `1px solid ${payConfig.emailConfigured ? '#BFDBFE' : '#FECACA'}`,
+                  }}>
+                    Email: {payConfig.emailConfigured ? `${payConfig.emailProvider.toUpperCase()} ✓` : 'MOCK / UNCONFIGURED'}
+                  </span>
+                </div>
+              )}
+            </div>
 
             {loading ? (
                  <PageLoader label="Loading stats…" minHeight="120px" />

@@ -1,6 +1,11 @@
 import { initializeApp } from 'firebase/app'
-import { getAuth, GoogleAuthProvider, onAuthStateChanged } from 'firebase/auth'
-
+import {
+  getAuth,
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  setPersistence,
+  browserLocalPersistence,
+} from 'firebase/auth'
 
 const firebaseConfig = {
   apiKey: "AIzaSyAKA8xC05LieY7oY1YbRYhH__8kCGYCP8Y",
@@ -15,6 +20,9 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig)
 export const auth = getAuth(app)
 export const googleProvider = new GoogleAuthProvider()
+
+// Keep sessions persistent across browser restarts, tabs, and back/forward navigation
+setPersistence(auth, browserLocalPersistence).catch(() => {})
 
 // Resolves once Firebase has restored (or confirmed there's no) session on page load
 let authReadyResolve

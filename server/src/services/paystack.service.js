@@ -1,11 +1,18 @@
 const axios = require('axios')
 
+function cleanEnvValue(raw) {
+  return String(raw || '')
+    .trim()
+    .replace(/^["']+|["']+$/g, '')
+    .trim()
+}
+
 function getSecretKey() {
-  return String(process.env.PAYSTACK_SECRET_KEY || '').trim()
+  return cleanEnvValue(process.env.PAYSTACK_SECRET_KEY || process.env.PAYSTACK_LIVE_SECRET_KEY)
 }
 
 function getPublicKey() {
-  return String(process.env.PAYSTACK_PUBLIC_KEY || '').trim()
+  return cleanEnvValue(process.env.PAYSTACK_PUBLIC_KEY || process.env.PAYSTACK_LIVE_PUBLIC_KEY)
 }
 
 function getPaystackMode() {
@@ -16,9 +23,22 @@ function getPaystackMode() {
   return 'invalid'
 }
 
+function getPaystackDiagnostics() {
+  const secret = getSecretKey()
+  const pub = getPublicKey()
+  const mode = getPaystackMode()
+  const secretType = secret.startsWith('sk_live_') ? 'sk_live' : secret.startsWith('sk_test_') ? 'sk_test' : secret ? 'invalid' : 'missing'
+  const publicType = pub.startsWith('pk_live_') ? 'pk_live' : pub.startsWith('pk_test_') ? 'pk_test' : pub ? 'invalid' : 'missing'
+  const mismatch =
+    (secretType === 'sk_live' && publicType === 'pk_test') ||
+    (secretType === 'sk_test' && publicType === 'pk_live')
+
+  return { mode, secretType, publicType, mismatch }
+}
+
 function client() {
   const key = getSecretKey()
-  if (!key) throw new Error('PAYSTACK_SECRET_KEY is not configured in server .env')
+  if (!key) throw new Error('PAYSTACK_SECRET_KEY is not configured in server environment variables')
   return axios.create({
     baseURL: 'https://api.paystack.co',
     timeout: 20000,
@@ -59,6 +79,7 @@ module.exports = {
   getSecretKey,
   getPublicKey,
   getPaystackMode,
+  getPaystackDiagnostics,
   initializePayment,
   verifyPayment,
   transferToVendor,

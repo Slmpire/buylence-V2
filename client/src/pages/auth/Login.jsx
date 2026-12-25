@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom'
 import { Eye, EyeOff } from 'lucide-react'
 import useAuthStore from '../../store/authStore'
 import { useIsMobile } from '../../hooks/useWindowSize'
@@ -27,7 +27,7 @@ function GoogleLoginButton({ redirectParam }) {
     try {
       const user = await loginWithGoogle()
       toast.success('Signed in successfully.')
-      navigate(getPostLoginPath(user, redirectParam))
+      navigate(getPostLoginPath(user, redirectParam), { replace: true })
     } catch (err) {
       console.error(err)
       if (err.code === 'auth/popup-closed-by-user') {
@@ -81,7 +81,7 @@ export default function Login() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const redirectParam = searchParams.get('redirect') || ''
-  const { login, resetPassword } = useAuthStore()
+  const { login, resetPassword, isLoggedIn, user, loading: authLoading } = useAuthStore()
   const isMobile = useIsMobile()
 
   const [tab, setTab] = useState('student')
@@ -90,6 +90,11 @@ export default function Login() {
   const [loading, setLoading] = useState(false)
   const [resetBusy, setResetBusy] = useState(false)
   const [error, setError] = useState('')
+
+  // Already signed in? Never ask them to sign in again (including when pressing Browser Back!)
+  if (isLoggedIn && user && !authLoading) {
+    return <Navigate to={getPostLoginPath(user, redirectParam)} replace />
+  }
 
   function handleChange(k, v) {
     setForm(p => ({ ...p, [k]: v }))
@@ -121,7 +126,7 @@ export default function Login() {
     try {
       const user = await login({ email: form.email.trim(), password: form.password })
       toast.success('Welcome back! You are now signed in.')
-      navigate(getPostLoginPath(user, redirectParam))
+      navigate(getPostLoginPath(user, redirectParam), { replace: true })
     } catch (err) {
       console.error(err)
       const code = err.code

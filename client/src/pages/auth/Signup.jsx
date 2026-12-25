@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, Navigate, useNavigate } from 'react-router-dom'
 import { Eye, EyeOff } from 'lucide-react'
 import useAuthStore from '../../store/authStore'
 import { useIsMobile } from '../../hooks/useWindowSize'
@@ -19,14 +19,18 @@ function GoogleLoginButton({ role = 'BUYER' }) {
       toast.success(`You're in! Welcome to Buylence, ${user?.fullName?.split(' ')[0] || 'friend'}.`)
       if (user?.role === 'VENDOR') {
         if (!user.vendor?.onboarded) {
-          navigate('/vendor-onboarding')
+          navigate('/vendor-onboarding', { replace: true })
         } else {
-          navigate('/vendor/dashboard')
+          navigate('/vendor/dashboard', { replace: true })
         }
       } else if (user?.role === 'RIDER') {
-        navigate('/rider/dashboard')
+        navigate('/rider/dashboard', { replace: true })
+      } else if (user?.role === 'PICKUP_MANAGER') {
+        navigate('/pickup-manager/dashboard', { replace: true })
+      } else if (user?.role === 'ADMIN') {
+        navigate('/admin/dashboard', { replace: true })
       } else {
-        navigate('/')
+        navigate('/', { replace: true })
       }
     } catch (err) {
       console.error(err)
@@ -79,7 +83,7 @@ function GoogleLoginButton({ role = 'BUYER' }) {
 
 export default function Signup() {
   const navigate = useNavigate()
-  const { signup } = useAuthStore()
+  const { signup, isLoggedIn, user, loading: authLoading } = useAuthStore()
   const isMobile = useIsMobile()
 
   const [tab, setTab] = useState('student')
@@ -90,6 +94,17 @@ export default function Signup() {
   const [showConfirm, setShowConfirm] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+
+  // Already signed in? Don't show signup page on Back navigation
+  if (isLoggedIn && user && !authLoading) {
+    const dest = user.role === 'VENDOR'
+      ? (user.vendor?.onboarded ? '/vendor/dashboard' : '/vendor-onboarding')
+      : user.role === 'RIDER' ? '/rider/dashboard'
+      : user.role === 'PICKUP_MANAGER' ? '/pickup-manager/dashboard'
+      : user.role === 'ADMIN' ? '/admin/dashboard'
+      : '/'
+    return <Navigate to={dest} replace />
+  }
 
   function handleChange(k, v) {
     setForm(p => ({ ...p, [k]: v }))
@@ -123,10 +138,10 @@ export default function Signup() {
       const firstName = form.fullName.trim().split(' ')[0]
       if (tab === 'vendor') {
         toast.success(`Account created, ${firstName}! Now let's set up your store.`)
-        navigate('/vendor-onboarding')
+        navigate('/vendor-onboarding', { replace: true })
       } else {
         toast.success(`Welcome to Buylence, ${firstName}! Your account was created successfully.`)
-        navigate('/')
+        navigate('/', { replace: true })
       }
 
     } catch (err) {

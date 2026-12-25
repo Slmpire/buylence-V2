@@ -19,27 +19,42 @@ api.interceptors.request.use(async (config) => {
   }
   await authReady // wait for Firebase to finish restoring the session before checking currentUser
   const user = auth.currentUser
-  if (user) {
+  if (user && !config.headers.Authorization) {
     const token = await user.getIdToken()
     config.headers.Authorization = `Bearer ${token}`
   }
   return config
 })
 
-// Global response error handling
+// Global response error handling with automatic token refresh retry on 401
 api.interceptors.response.use(
   res => {
     if (res.config?._tracked) useLoadingStore.getState().stop()
     return res
   },
-  err => {
-    if (err.config?._tracked) useLoadingStore.getState().stop()
-    if (err.response?.status === 401) {
+  async err => {
+    const config = err.config
+    if (config?._tracked) useLoadingStore.getState().stop()
+
+    // If a token expired or raced, force-refresh Firebase ID token and retry ONCE before giving up
+    if (err.response?.status === 401 && config && !config._retried && auth.currentUser) {
+      config._retried = true
+      try {
+        const freshToken = await auth.currentUser.getIdToken(true)
+        config.headers = { ...config.headers, Authorization: `Bearer ${freshToken}` }
+        return api(config)
+      } catch {
+        // Fall through to reject
+      }
+    }
+
+    // Only redirect to login if the user truly has NO active Firebase session and it's not a silent background call
+    if (err.response?.status === 401 && !config?.silent && !auth.currentUser) {
       const path = window.location.pathname
       const onAuthPage = path === '/login' || path === '/signup'
       if (!onAuthPage) {
-        auth.signOut()
-        window.location.href = '/login'
+        const redirect = encodeURIComponent(path + window.location.search)
+        window.location.replace(`/login?redirect=${redirect}`)
       }
     }
     return Promise.reject(err)

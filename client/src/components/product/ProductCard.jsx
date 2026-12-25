@@ -94,10 +94,10 @@ export default function ProductCard({ product, onSelectProduct }) {
     }
     setBuyNowItem(product, 1, shownUnit)
     if (!isLoggedIn) {
-      navigate('/login?redirect=' + encodeURIComponent('/checkout?mode=buynow'))
+      navigate('/login?redirect=' + encodeURIComponent('/checkout'))
       return
     }
-    navigate('/checkout?mode=buynow')
+    navigate('/checkout')
   }
 
   return (

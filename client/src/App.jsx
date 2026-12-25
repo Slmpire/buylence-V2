@@ -4,7 +4,11 @@ import useAuthStore from './store/authStore'
 import useCartStore from './store/cartStore'
 import GlobalLoader, { PageLoader } from './components/common/GlobalLoader'
 import Toaster from './components/common/Toaster'
+import ErrorBoundary from './components/common/ErrorBoundary'
 import { VendorRoute, AuthRoute, RiderRoute, PickupManagerRoute, AdminRoute } from './components/common/ProtectedRoute'
+// Eagerly import core shopping pages so Buy Now, Cart & Checkout open with zero lazy-chunk lag
+import Cart from './pages/checkout/Cart'
+import Checkout from './pages/checkout/Checkout'
 
 const Home = lazy(() => import('./pages/Home'))
 const SpecialDeals = lazy(() => import('./pages/SpecialDeals'))
@@ -18,8 +22,6 @@ const Tubers = lazy(() => import('./pages/categories/Tubers'))
 const Vegetables = lazy(() => import('./pages/categories/Vegetables'))
 const Oils = lazy(() => import('./pages/categories/Oils'))
 const Snacks = lazy(() => import('./pages/categories/Snacks'))
-const Cart = lazy(() => import('./pages/checkout/Cart'))
-const Checkout = lazy(() => import('./pages/checkout/Checkout'))
 const Confirmation = lazy(() => import('./pages/checkout/Confirmation'))
 const Orders = lazy(() => import('./pages/orders/Orders'))
 const OrderDetail = lazy(() => import('./pages/orders/OrderDetail'))
@@ -63,7 +65,7 @@ export default function App() {
   }, [userId, authLoading])
 
   return (
-    <>
+    <ErrorBoundary>
       <GlobalLoader />
       <Toaster />
       <Suspense fallback={<PageLoader minHeight="100vh" />}>
@@ -118,6 +120,6 @@ export default function App() {
           <Route path="/admin/locations" element={<AdminRoute><ManageLocations /></AdminRoute>} />
         </Routes>
       </Suspense>
-    </>
+    </ErrorBoundary>
   )
 }

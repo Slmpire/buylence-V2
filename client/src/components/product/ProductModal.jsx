@@ -222,10 +222,10 @@ export default function ProductModal({ product, isOpen, onClose, onBack, deliver
     setBuyNowItem(product, quantity, unit)
     onClose()
     if (!isLoggedIn) {
-      navigate('/login?redirect=' + encodeURIComponent('/checkout?mode=buynow'))
+      navigate('/login?redirect=' + encodeURIComponent('/checkout'))
       return
     }
-    navigate('/checkout?mode=buynow')
+    navigate('/checkout')
   }
 
   const unitDisplay = getUnitLabel(product, unit)

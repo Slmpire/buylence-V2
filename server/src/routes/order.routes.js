@@ -532,9 +532,23 @@ router.post('/:id/codes/regenerate', authenticate, asyncHandler(async (req, res)
 
   const fresh = await prisma.order.findUnique({
     where: { id: order.id },
-    include: { code: true },
+    include: { code: true, buyer: { select: { email: true } } },
   })
-  res.json({ codes: describeCodes(fresh, role), message: 'Here is your new code.' })
+
+  // If the buyer regenerated their delivery/pickup code, email the new code right away too!
+  if (kind === 'delivery' && fresh?.buyer?.email && fresh?.code?.deliveryCode) {
+    sendVerificationCodeEmail(fresh.buyer.email, {
+      orderNumber: fresh.orderNumber,
+      code: fresh.code.deliveryCode,
+      deliveryType: fresh.deliveryType,
+      pickupPointName: fresh.pickupPointName || fresh.deliveryHall,
+      pickupSlotLabel: fresh.pickupSlotLabel,
+      orderId: fresh.id,
+      stage: fresh.status === 'AT_PICKUP_POINT' ? 'arrived' : 'ready',
+    }).catch(() => {})
+  }
+
+  res.json({ codes: describeCodes(fresh, role), message: 'Here is your new code (also sent to your email).' })
 }))
 
 // GET /api/orders/:id — MUST be after all named GET routes
@@ -675,7 +689,10 @@ router.post('/:id/confirm-preparing', authenticate, requireRole('VENDOR'), async
 
 // POST /api/orders/:id/ready-for-pickup — vendor
 router.post('/:id/ready-for-pickup', authenticate, requireRole('VENDOR'), asyncHandler(async (req, res) => {
-  const order = await prisma.order.findUnique({ where: { id: req.params.id } })
+  const order = await prisma.order.findUnique({
+    where: { id: req.params.id },
+    include: { buyer: { select: { email: true } } },
+  })
 
   if (!order) return res.status(404).json({ error: 'Order not found.' })
   if (order.vendorId !== req.user.vendor.id) return res.status(403).json({ error: 'This is not your order.' })
@@ -692,28 +709,43 @@ router.post('/:id/ready-for-pickup', authenticate, requireRole('VENDOR'), asyncH
   })
 
   // The pickup code (for the store to hand to the rider) and the delivery code
-  // (for the buyer to give the rider) are created now
-  await ensureCodes(prisma, order.id)
+  // (for the buyer to give the rider or Pickup Manager) are created now
+  const codeRecord = await ensureCodes(prisma, order.id)
 
   const isBulk = order.deliveryType === 'BULK'
   notifyUser(order.buyerId, {
-    title: isBulk ? `Order Packed for Bulk Batch (${order.orderNumber})` : `Order Ready (${order.orderNumber})`,
+    title: isBulk ? `Order Packed for Bulk Batch (${order.orderNumber})` : `Order Ready for Delivery (${order.orderNumber})`,
     message: isBulk
-      ? `Your order is packed and scheduled for batch transport to ${order.pickupPointName || order.deliveryHall}${order.pickupSlotLabel ? ` (${order.pickupSlotLabel})` : ''}. We'll notify you once it arrives at the pickup hub.`
-      : `Your order is ready for pickup and has been assigned to the Instant Delivery rider pool.`,
+      ? `Your order is packed for ${order.pickupPointName || order.deliveryHall}${order.pickupSlotLabel ? ` (${order.pickupSlotLabel})` : ''}. Your 6-digit pickup code is ${codeRecord.deliveryCode} (also sent to your email).`
+      : `Your order is packed and ready for rider pickup. Your 6-digit delivery code is ${codeRecord.deliveryCode} (also sent to your email).`,
     type: 'ORDER',
     link: `/orders/${order.id}`,
     category: 'orderUpdates',
+    skipEmail: true,
   }).catch(() => {})
+
+  // Send the buyer their sleek 6-digit verification code email immediately!
+  if (order.buyer?.email && codeRecord?.deliveryCode) {
+    sendVerificationCodeEmail(order.buyer.email, {
+      orderNumber: order.orderNumber,
+      code: codeRecord.deliveryCode,
+      deliveryType: order.deliveryType,
+      pickupPointName: order.pickupPointName || order.deliveryHall,
+      pickupSlotLabel: order.pickupSlotLabel,
+      orderId: order.id,
+      stage: 'ready',
+    }).catch(() => {})
+  }
 
   // Notify riders (for Instant) or Pickup Managers (for Bulk)
   notifyRidersOfPickup(order.id)
 
   res.json({
     order: updated,
+    pickupCode: codeRecord.pickupCode,
     message: isBulk
       ? `Order marked ready for bulk batch dispatch to ${order.pickupPointName || order.deliveryHall}.`
-      : 'Order is now in the Instant Delivery rider pool. Give the rider your pickup code when they arrive.',
+      : `Order is ready! Your vendor pickup code is ${codeRecord.pickupCode} — give it to the rider when they arrive.`,
   })
 }))
 
@@ -894,6 +926,7 @@ router.post('/:id/picked-up', authenticate, requireRole('RIDER'), asyncHandler(a
     type: 'ORDER',
     link: `/orders/${order.id}`,
     category: 'orderUpdates',
+    skipEmail: true,
   }).catch(() => {})
 
   if (updated.buyer?.email && updated.code?.deliveryCode) {
@@ -902,6 +935,7 @@ router.post('/:id/picked-up', authenticate, requireRole('RIDER'), asyncHandler(a
       code: updated.code.deliveryCode,
       deliveryType: 'INSTANT',
       orderId: order.id,
+      stage: 'picked_up',
     }).catch(() => {})
   }
 

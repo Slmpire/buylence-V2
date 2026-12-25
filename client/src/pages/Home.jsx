@@ -550,7 +550,7 @@ export default function Home() {
 
               <div style={{
                 display: 'grid',
-                gridTemplateColumns: `repeat(${cols}, 1fr)`,
+                gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
                 gap: isMobile ? 10 : 18,
               }}>
                 {activeSection.products.map(p => (

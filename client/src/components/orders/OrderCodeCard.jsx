@@ -5,20 +5,20 @@ import { toast } from '../../store/toastStore'
 
 const COPY = {
   vendor: {
-    title: 'PICKUP CODE',
-    text: 'Give this code to the rider when they arrive to collect the order. They must type it in to confirm pickup.',
+    title: 'VENDOR PICKUP CODE',
+    text: 'Give this 6-digit code to the rider when they arrive to collect the order. They must enter it in their Rider Portal to confirm pickup.',
     done: 'Pickup confirmed. The rider has collected this order.',
     renew: 'the rider has not collected it yet',
   },
   buyer: {
-    title: 'YOUR DELIVERY CODE',
-    text: 'Give this code to your rider only when you have received your order. The delivery cannot be completed without it.',
+    title: 'YOUR DELIVERY CODE (ALSO IN YOUR EMAIL)',
+    text: 'Give this 6-digit code to your rider only after receiving and checking your items. We also emailed this code to your inbox.',
     done: 'Delivery code accepted. Please confirm receipt below to release the payment.',
     renew: 'you have not received your order yet',
   },
   buyerBulk: {
-    title: 'YOUR BULK PICKUP CODE',
-    text: 'Show this 6-digit code to the Pickup Manager at your selected pickup point when collecting your order.',
+    title: 'YOUR BULK PICKUP CODE (ALSO IN YOUR EMAIL)',
+    text: 'Show this 6-digit code to the Pickup Manager at your selected pickup point when collecting your items. We also emailed it to your inbox.',
     done: 'Pickup verified by the Pickup Manager. Please confirm receipt below to release escrow payment.',
     renew: 'you have not collected your order yet',
   },
@@ -111,12 +111,12 @@ export default function OrderCodeCard({ orderId, role, status, deliveryType = 'I
       <p style={{ fontSize: 12, color: '#7F766B', margin: '0 0 14px', lineHeight: 1.6 }}>{text.text}</p>
 
       <div style={{
-        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+        display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap',
         backgroundColor: 'white', border: '1px solid #E5DFD5',
-        borderRadius: 12, padding: '12px 16px', gap: 12,
+        borderRadius: 12, padding: '12px 14px', gap: 10,
       }}>
         <span style={{
-          fontSize: 32, fontWeight: 900, letterSpacing: '0.18em',
+          fontSize: 'clamp(22px, 6vw, 32px)', fontWeight: 900, letterSpacing: '0.16em',
           color: codes.locked ? '#9C9488' : '#1D1D1D',
           fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
         }}>

@@ -154,7 +154,7 @@ export default function Marketplace() {
       {/* ── Content ── */}
       <div style={{
         maxWidth: 1140, margin: '0 auto',
-        padding: isMobile ? '16px 12px 64px' : '28px 28px 64px',
+        padding: isMobile ? '16px 16px 64px' : '28px 28px 64px',
       }}>
 
         {/* Category pills */}
@@ -215,7 +215,7 @@ export default function Marketplace() {
         {loading ? (
           <div style={{
             display: 'grid',
-            gridTemplateColumns: isMobile ? 'repeat(2, 1fr)' : 'repeat(4, 1fr)',
+            gridTemplateColumns: isMobile ? 'repeat(2, minmax(0, 1fr))' : 'repeat(4, minmax(0, 1fr))',
             gap: isMobile ? 10 : 18,
           }}>
             {[...Array(isMobile ? 4 : 8)].map((_, i) => (
@@ -273,7 +273,7 @@ export default function Marketplace() {
         ) : (
           <div style={{
             display: 'grid',
-            gridTemplateColumns: isMobile ? 'repeat(2, 1fr)' : 'repeat(4, 1fr)',
+            gridTemplateColumns: isMobile ? 'repeat(2, minmax(0, 1fr))' : 'repeat(4, minmax(0, 1fr))',
             gap: isMobile ? 10 : 18,
           }}>
             {products.map(product => (

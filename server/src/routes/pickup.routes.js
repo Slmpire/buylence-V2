@@ -147,6 +147,7 @@ router.post('/manager/orders/:id/arrive', authenticate, requireRole('PICKUP_MANA
     type: 'ORDER',
     link: `/orders/${order.id}`,
     category: 'orderUpdates',
+    skipEmail: true,
   }).catch(() => {})
 
   if (order.buyer?.email) {
@@ -157,6 +158,7 @@ router.post('/manager/orders/:id/arrive', authenticate, requireRole('PICKUP_MANA
       pickupPointName: hubName,
       pickupSlotLabel: order.pickupSlotLabel,
       orderId: order.id,
+      stage: 'arrived',
     }).catch(() => {})
   }
 

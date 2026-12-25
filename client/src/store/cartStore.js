@@ -32,7 +32,7 @@ function save(key, items) {
 
 function loadBuyNow() {
   try {
-    const raw = JSON.parse(sessionStorage.getItem(BUYNOW_KEY))
+    const raw = JSON.parse(localStorage.getItem(BUYNOW_KEY) || sessionStorage.getItem(BUYNOW_KEY))
     return raw && raw.id ? raw : null
   } catch {
     return null
@@ -41,8 +41,11 @@ function loadBuyNow() {
 
 function saveBuyNow(item) {
   try {
-    if (item) sessionStorage.setItem(BUYNOW_KEY, JSON.stringify(item))
-    else sessionStorage.removeItem(BUYNOW_KEY)
+    if (item) localStorage.setItem(BUYNOW_KEY, JSON.stringify(item))
+    else {
+      localStorage.removeItem(BUYNOW_KEY)
+      sessionStorage.removeItem(BUYNOW_KEY)
+    }
   } catch {}
 }
 
@@ -159,11 +162,28 @@ const useCartStore = create((set, get) => ({
     set({ items: [...get().items, item] })
   },
 
-  // Buy Now: stages a single item for instant checkout without disturbing the user's cart
+  // Buy Now: ensures the item is ALSO saved in the user's cart so clicking "+ Browse More"
+  // or returning to add extra products NEVER loses previously chosen items!
   setBuyNowItem: (product, count = 1, unit = null) => {
     const item = buildCartItem(product, count, unit)
+    const existing = get().items.find((i) => lineKey(i) === item.key)
+    const nextItems = existing
+      ? get().items.map((i) =>
+          lineKey(i) === item.key
+            ? {
+                ...i,
+                qty: Math.max(i.qty, count),
+                price: item.price,
+                stock: item.stock,
+                unitLabel: item.unitLabel,
+                unavailable: false,
+              }
+            : i
+        )
+      : [...get().items, item]
+
     saveBuyNow(item)
-    set({ buyNowItem: item })
+    set({ buyNowItem: item, items: nextItems })
     return item
   },
 

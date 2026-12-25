@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useMemo } from 'react'
 import api from '../lib/axios'
 import { KNOWN_LOCATIONS } from '../lib/geo'
 
@@ -12,6 +12,17 @@ function enrichWithKnownCoords(list) {
     const match = KNOWN_LOCATIONS.find(k => k.name.toLowerCase() === String(l.name || '').toLowerCase())
     return match ? { ...l, latitude: match.latitude, longitude: match.longitude } : l
   })
+}
+
+export function groupLocationsByArea(list) {
+  const safe = Array.isArray(list) && list.length > 0 ? list : KNOWN_LOCATIONS
+  const map = new Map()
+  for (const loc of safe) {
+    const area = loc.area || (loc.type === 'OFF_CAMPUS' ? 'Ile-Ife (Off-campus)' : 'OAU Campus')
+    if (!map.has(area)) map.set(area, { area, items: [] })
+    map.get(area).items.push(loc)
+  }
+  return [...map.values()]
 }
 
 function load() {
@@ -53,5 +64,7 @@ export default function useLocations() {
     setLoading(false)
   }, [])
 
-  return { locations, loading, refresh }
+  const groups = useMemo(() => groupLocationsByArea(locations), [locations])
+
+  return { locations, groups, loading, refresh }
 }

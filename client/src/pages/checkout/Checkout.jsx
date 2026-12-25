@@ -292,10 +292,12 @@ export default function Checkout() {
   const navigate = useNavigate()
   const isMobile = useIsMobile()
 
-  const activeItems = useMemo(
-    () => (isBuyNow ? (buyNowItem ? [buyNowItem] : []) : cartItems),
-    [isBuyNow, buyNowItem, cartItems]
-  )
+  const activeItems = useMemo(() => {
+    // Always preserve all cart items; if arriving via legacy ?mode=buynow and cart is empty, use buyNowItem
+    if (cartItems.length > 0) return cartItems
+    if (buyNowItem) return [buyNowItem]
+    return []
+  }, [cartItems, buyNowItem])
 
   const [form, setForm] = useState({
     fullName: user?.fullName || '',
@@ -412,6 +414,13 @@ export default function Checkout() {
     [activeItems, buyerLocationObj, selectedPoint, locations]
   )
 
+  // Stable primitive signature so quote API only fires when pricing inputs truly change (prevents button lag!)
+  const quoteSignature = useMemo(() => {
+    const vendorIds = [...new Set(activeItems.map(i => i.vendorId || i.vendor?.id).filter(Boolean))].sort().join(',')
+    const subtotalVal = activeItems.reduce((s, i) => s + i.price * i.qty, 0)
+    return `${vendorIds}|${subtotalVal}|${form.hall}|${form.latitude ?? ''}|${form.longitude ?? ''}|${form.deliveryType}|${selectedPoint?.id || selectedPoint?.code || ''}`
+  }, [activeItems, form.hall, form.latitude, form.longitude, form.deliveryType, selectedPoint?.id, selectedPoint?.code])
+
   // Live server quote sync so fees are guaranteed 100% identical to server checkout
   useEffect(() => {
     if (activeItems.length === 0) return
@@ -429,9 +438,9 @@ export default function Checkout() {
       }, { silent: true })
         .then(res => setQuote(res.data))
         .catch(() => {})
-    }, 200)
+    }, 250)
     return () => clearTimeout(timer)
-  }, [activeItems, form.hall, form.latitude, form.longitude, form.deliveryType, selectedPoint?.id])
+  }, [quoteSignature])
 
   const activePricing = form.deliveryType === 'BULK' ? bulkPricing : instantPricing
   const groups = activePricing.groups
@@ -639,7 +648,48 @@ export default function Checkout() {
   }
 
   if (activeItems.length === 0) {
-    return <Navigate to={isBuyNow ? '/marketplace' : '/cart'} replace />
+    return (
+      <div style={{
+        minHeight: '100vh', backgroundColor: '#F7F4EF',
+        display: 'flex', flexDirection: 'column', alignItems: 'center',
+        justifyContent: 'center', padding: '24px 16px', fontFamily: 'Inter, sans-serif',
+      }}>
+        <div style={{
+          backgroundColor: 'white', border: '1px solid #E4DDD3', borderRadius: 16,
+          padding: '28px 24px', maxWidth: 400, width: '100%', textAlign: 'center',
+        }}>
+          <ShoppingCart size={34} color="#BE6B1A" style={{ marginBottom: 12 }} />
+          <h2 style={{ fontSize: 20, fontWeight: 900, margin: '0 0 8px', color: '#1D1D1D' }}>
+            Your checkout is empty
+          </h2>
+          <p style={{ fontSize: 13, color: '#7F766B', margin: '0 0 20px', lineHeight: 1.6 }}>
+            Add products to your cart first, then return here to complete your Instant or Bulk Pickup order.
+          </p>
+          <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={() => navigate('/marketplace')}
+              style={{
+                padding: '11px 20px', borderRadius: 10, border: 'none',
+                backgroundColor: '#BE6B1A', color: 'white', fontWeight: 800, fontSize: 13, cursor: 'pointer',
+              }}
+            >
+              Browse Marketplace
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('/cart')}
+              style={{
+                padding: '11px 20px', borderRadius: 10, border: '1.5px solid #E4DDD3',
+                backgroundColor: 'white', color: '#1D1D1D', fontWeight: 700, fontSize: 13, cursor: 'pointer',
+              }}
+            >
+              View Cart
+            </button>
+          </div>
+        </div>
+      </div>
+    )
   }
 
   const attentionBox = blocked && (
@@ -691,27 +741,43 @@ export default function Checkout() {
         flex: 1, maxWidth: 960, margin: '0 auto', width: '100%',
         padding: isMobile ? '20px 16px 100px' : '32px 28px 64px',
       }}>
-        <button
-          type="button"
-          onClick={() => step === 'review' ? setStep('form') : navigate(isBuyNow ? -1 : '/cart')}
-          style={{
-            display: 'flex', alignItems: 'center', gap: 6,
-            background: 'none', border: 'none', color: '#7F766B', cursor: 'pointer',
-            fontSize: 12, fontWeight: 600, letterSpacing: '0.08em', marginBottom: 16, padding: 0,
-          }}
-        >
-          <ArrowLeft size={14} />
-          {step === 'review' ? 'BACK TO DETAILS' : isBuyNow ? 'BACK TO PRODUCT' : 'BACK TO CART'}
-        </button>
+        <div style={{
+          display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+          gap: 10, flexWrap: 'wrap', marginBottom: 14,
+        }}>
+          <button
+            type="button"
+            onClick={() => step === 'review' ? setStep('form') : navigate('/cart')}
+            style={{
+              display: 'flex', alignItems: 'center', gap: 6,
+              background: 'none', border: 'none', color: '#7F766B', cursor: 'pointer',
+              fontSize: 12, fontWeight: 600, letterSpacing: '0.08em', padding: 0,
+            }}
+          >
+            <ArrowLeft size={14} />
+            {step === 'review' ? 'BACK TO DETAILS' : 'BACK TO CART'}
+          </button>
+
+          <Link
+            to="/marketplace"
+            style={{
+              fontSize: 12, fontWeight: 800, color: '#BE6B1A', textDecoration: 'none',
+              backgroundColor: '#FFF3E4', border: '1px solid #F0D9C0',
+              padding: '6px 12px', borderRadius: 999,
+            }}
+          >
+            + Add More Items ({activeItems.reduce((s, i) => s + i.qty, 0)} in cart)
+          </Link>
+        </div>
 
         <div style={{ marginBottom: 18 }}>
           <h1 style={{
-            fontSize: isMobile ? 28 : 40, fontWeight: 900, letterSpacing: '-1.5px',
-            margin: '0 0 4px', color: '#1D1D1D', lineHeight: 1.05,
+            fontSize: isMobile ? 26 : 38, fontWeight: 900, letterSpacing: '-1px',
+            margin: '0 0 4px', color: '#1D1D1D', lineHeight: 1.08,
           }}>
-            {step === 'review' ? 'REVIEW ORDER' : isBuyNow ? 'EXPRESS CHECKOUT' : 'CHECKOUT'}
+            {step === 'review' ? 'REVIEW ORDER' : 'CHECKOUT'}
           </h1>
-          <p style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.12em', color: '#9C9488', margin: 0 }}>
+          <p style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.1em', color: '#9C9488', margin: 0 }}>
             {step === 'review' ? 'CONFIRM DELIVERY & PAYMENT' : 'CHOOSE INSTANT OR BULK PICKUP DELIVERY'}
           </p>
         </div>
@@ -719,11 +785,11 @@ export default function Checkout() {
         {/* Grid */}
         <div style={{
           display: 'grid',
-          gridTemplateColumns: isMobile ? '1fr' : '1fr 320px',
+          gridTemplateColumns: isMobile ? 'minmax(0, 1fr)' : 'minmax(0, 1fr) 320px',
           gap: 20, alignItems: 'start',
         }}>
           {/* Left column */}
-          <div>
+          <div style={{ minWidth: 0 }}>
             {step === 'form' ? (
               <>
                 {attentionBox}
@@ -1116,20 +1182,10 @@ export default function Checkout() {
                                   <span style={{
                                     fontSize: 9, fontWeight: 800, letterSpacing: '0.07em',
                                     padding: '2px 7px', borderRadius: 4,
-                                    backgroundColor: pm.id === 'PAYSTACK' && payConfig.paystackMode === 'test'
-                                      ? '#FFFBEB'
-                                      : '#F0FDF4',
-                                    color: pm.id === 'PAYSTACK' && payConfig.paystackMode === 'test'
-                                      ? '#B45309'
-                                      : '#16A34A',
+                                    backgroundColor: '#F0FDF4',
+                                    color: '#16A34A',
                                   }}>
-                                    {pm.id === 'PAYSTACK'
-                                      ? (payConfig.paystackMode === 'live'
-                                        ? 'LIVE · INSTANT'
-                                        : payConfig.paystackMode === 'test'
-                                          ? 'TEST MODE'
-                                          : 'INSTANT')
-                                      : pm.badge}
+                                    {pm.id === 'PAYSTACK' ? 'INSTANT · ESCROW' : pm.badge}
                                   </span>
                                 )}
                               </div>

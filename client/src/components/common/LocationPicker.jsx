@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect, useRef } from 'react'
 import { MapPin, Crosshair, CheckCircle2, Map as MapIcon, X, ChevronDown, ChevronUp, Search } from 'lucide-react'
-import useLocations from '../../hooks/useLocations'
+import useLocations, { groupLocationsByArea } from '../../hooks/useLocations'
 import {
   getVerifiedCurrentLocation,
   findNearestKnownLocation,
@@ -37,6 +37,10 @@ export default function LocationPicker({
   labelStyle = {},
 }) {
   const { locations, groups } = useLocations()
+  const safeGroups = useMemo(
+    () => (Array.isArray(groups) && groups.length > 0 ? groups : groupLocationsByArea(locations)),
+    [groups, locations]
+  )
   const wrapperRef = useRef(null)
 
   const [coords, setCoords] = useState(
@@ -294,7 +298,7 @@ export default function LocationPicker({
             }}
           >
             <option value="">— Select your hall, landmark or area —</option>
-            {groups.map(group => (
+            {safeGroups.map(group => (
               <optgroup key={group.area} label={group.area}>
                 {group.items.map(loc => (
                   <option key={loc.id || loc.name} value={loc.name}>

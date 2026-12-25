@@ -23,6 +23,10 @@ const useAuthStore = create(
       initAuth: () => {
         const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
           if (firebaseUser) {
+            // If we already have a cached user for this session, stop blocking UI immediately
+            if (get().user) {
+              set({ isLoggedIn: true, loading: false })
+            }
             try {
               const res = await api.get('/auth/me', { silent: true })
               set({
@@ -32,7 +36,17 @@ const useAuthStore = create(
               })
             } catch (err) {
               console.error('Failed to sync user:', err)
-              set({ user: null, isLoggedIn: false, loading: false })
+              // Only sign out if the backend explicitly rejected credentials (401/403).
+              // Keep persisted user logged in on temporary network/cold-start errors.
+              const status = err.response?.status
+              if (status === 401 || status === 403) {
+                set({ user: null, isLoggedIn: false, loading: false })
+              } else {
+                set(state => ({
+                  isLoggedIn: Boolean(state.user),
+                  loading: false,
+                }))
+              }
             }
           } else {
             set({ user: null, isLoggedIn: false, loading: false })
